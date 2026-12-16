@@ -56,6 +56,24 @@ fn populate(db: &Store, what: &str, n: usize) -> Result<Vec<i64>> {
 }
 
 #[test]
+fn dwell_commit_failure_rolls_back_state_and_generation() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("dwell.db");
+    let db = Store::open(&path)?;
+    let id = populate(&db, "dwell", 1)?[0];
+    let original = db.article(id)?;
+    arm(Fault::Commit);
+    let err = db
+        .auto_mark_read(id, original.read_epoch, 100, || Some(()))
+        .unwrap_err();
+    assert!(err.is_durability_failure());
+    assert_eq!(Store::reader(&path)?.article(id)?, original);
+    assert_eq!(db.unread()?, 1);
+    assert_eq!(db.undo()?, 0);
+    db.check()
+}
+
+#[test]
 fn sqlite_full_aborts_growth_and_recovers_after_quota_released() -> Result<()> {
     let dir = tempdir()?;
     let path = dir.path().join("full.db");
@@ -181,6 +199,150 @@ fn migration_ddl_failure_rolls_back_and_keeps_recovery_copy() -> Result<()> {
     sql.execute("DROP TABLE short_search", [])?;
     drop(sql);
     Store::open(path)?.check()
+}
+
+fn v4_fixture(path: &std::path::Path) -> Result<()> {
+    let raw = rusqlite::Connection::open(path)?;
+    for ddl in [
+        include_str!("../migrations/001.sql"),
+        include_str!("../migrations/002.sql"),
+        include_str!("../migrations/003.sql"),
+        include_str!("../migrations/004.sql"),
+    ] {
+        raw.execute_batch(ddl)?;
+    }
+    raw.execute_batch("PRAGMA user_version=4; PRAGMA application_id=0x50455243;")?;
+    Ok(())
+}
+
+#[test]
+fn v4_migration_retries_after_capacity_and_commit_failures() -> Result<()> {
+    thread_local! {
+        static STAGES: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    fn record(stage: &'static str) {
+        STAGES.with_borrow_mut(|markers| markers.push(stage));
+    }
+    let dir = tempdir()?;
+    let path = dir.path().join("legacy.db");
+    v4_fixture(&path)?;
+    let snapshot_count = || {
+        fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("before-migration"))
+            .count()
+    };
+    let unchanged = || -> Result<()> {
+        let raw = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        assert_eq!(raw.scalar::<i64, _>("PRAGMA user_version", [])?, 4);
+        assert!(
+            !raw.prepare("SELECT 1 FROM sqlite_schema WHERE name LIKE 'invalidate_dwell_%'")?
+                .exists([])?
+        );
+        assert!(
+            raw.prepare("SELECT read_epoch FROM article_states")
+                .is_err()
+        );
+        Store::check_for_resume(&path)
+    };
+    Store::check_for_resume(&path)?;
+    assert!(
+        Store::reader(&path).is_err(),
+        "ordinary readers do not migrate"
+    );
+    arm(Fault::Backup);
+    let Err(error) = Store::open(&path) else {
+        panic!("injected out of space in migration safety copy");
+    };
+    assert!(error.is_space_pressure());
+    assert_eq!(
+        snapshot_count(),
+        0,
+        "not allowed to publish a failed safety copy"
+    );
+    unchanged()?;
+
+    arm(Fault::Commit);
+    let Err(error) = Store::open(&path) else {
+        panic!("injected migration commit failure");
+    };
+    assert!(error.is_durability_failure());
+    assert_eq!(
+        snapshot_count(),
+        1,
+        "keep the fully verified old recovery DB"
+    );
+    unchanged()?;
+    Store::open_observed(&path, record)?.check()?;
+    Store::check_for_resume(&path)?;
+    assert_eq!(
+        snapshot_count(),
+        2,
+        "the successful retry got its own safety DB"
+    );
+    assert_eq!(
+        STAGES.with_borrow_mut(std::mem::take),
+        [
+            "sqlite_open_begin",
+            "sqlite_open_handle",
+            "sqlite_schema_checked",
+            "sqlite_safety_copy_begin",
+            "sqlite_safety_copy_complete",
+            "sqlite_safety_integrity_begin",
+            "sqlite_safety_integrity_complete",
+            "sqlite_safety_published",
+            "sqlite_wal_ready",
+            "sqlite_migration_begin",
+            "sqlite_migration_complete",
+            "sqlite_connection_ready",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn resume_preflight_rejects_legacy_integrity_foreign_profiles_and_restore_marker() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("legacy.db");
+    v4_fixture(&path)?;
+    fs::write(Store::restore_marker_path(&path), "safety.db")?;
+    assert!(matches!(
+        Store::check_for_resume(&path),
+        Err(Error::RestoreInterrupted)
+    ));
+    fs::remove_file(Store::restore_marker_path(&path))?;
+
+    let raw = rusqlite::Connection::open(&path)?;
+    raw.execute_batch("PRAGMA application_id=42;")?;
+    assert!(Store::check_for_resume(&path).is_err());
+    raw.execute_batch("PRAGMA application_id=0x50455243; PRAGMA user_version=999;")?;
+    assert!(Store::check_for_resume(&path).is_err());
+    raw.execute_batch(
+        "PRAGMA user_version=4; PRAGMA foreign_keys=OFF;
+         INSERT INTO article_states(article_id,starred) VALUES(123,1);",
+    )?;
+    let original = fs::read(&path)?;
+    assert!(matches!(
+        Store::check_for_resume(&path),
+        Err(Error::Invalid("Profile integrity check failed"))
+    ));
+    assert_eq!(fs::read(&path)?, original);
+    assert_eq!(raw.scalar::<i64, _>("PRAGMA user_version", [])?, 4);
+    assert!(
+        !fs::read_dir(dir.path())?
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains("before-migration"))
+    );
+    let unrelated = dir.path().join("unrelated.db");
+    drop(rusqlite::Connection::open(&unrelated)?);
+    assert!(Store::check_for_resume(&unrelated).is_err());
+    fs::write(dir.path().join("malformed.db"), b"not SQLite")?;
+    assert!(Store::check_for_resume(dir.path().join("malformed.db")).is_err());
+    Ok(())
 }
 
 #[test]

@@ -1,8 +1,20 @@
 # Perch
 
-Windows 11 と Linux の x86-64 向けに開発中の、キーボード中心の RSS リーダーです。記事の一覧とプレビューを移動するだけでは既読になりません。複数の配信元を横断して、日本語での検索やタグ付けができます。
+Windows 11 と Linux の x86-64 向けに開発中の、キーボード中心の RSS リーダーです。複数の配信元を横断して、日本語での検索やタグ付けができます。
 
 [利用ガイド（英語）](docs/user/README.md) · [キー一覧](docs/user/keys.md) · [CLI](docs/user/cli.md) · [設定](docs/user/configuration.md) · [English](README.md)
+
+**既存のプロファイルでも既定の動作が変わります。** 一覧で未読記事を選んで **3秒** 留まると、その記事だけが既読になります。素早く通過した記事は未読のままです。`m` で未読に戻すと、別の記事に移るまで再び自動で既読にはなりません。
+
+`config.toml` の `[ui.articles]` で待ち時間を変えられます。以前のように一覧に留まっても既読にしない場合は、`auto_mark_read = false` にしてください。[操作と設定例（英語）](docs/user/README.md#automatic-read-marking)
+
+```toml
+[ui.articles]
+auto_mark_read = true
+auto_mark_read_delay = "3s"
+```
+
+**以前の候補版から更新する場合**は、先にプロファイルをバックアップしてください。DBはv5に移行し、移行後は旧版で開けません。初回は画面が開く前に退避コピーと整合性確認を行うため、記事数が多い場合やディスク使用率が高い場合は時間がかかります。
 
 ![テスト用の購読を入れた端末の実画面](docs/user/reader.svg)
 

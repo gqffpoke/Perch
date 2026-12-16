@@ -19,6 +19,8 @@ preview_width = "40%"
 density = "compact"
 sort = "fetched"
 order = "desc"
+auto_mark_read = true
+auto_mark_read_delay = "3s"
 
 [ui.sidebar]
 hide_empty = false

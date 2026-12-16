@@ -3,6 +3,7 @@
 mod actions;
 mod api;
 mod document;
+mod dwell;
 mod highlights;
 mod input;
 mod keys;
@@ -309,6 +310,7 @@ pub fn run_with_privacy_hooks(
     let mut trace = timing::Trace::open();
     let mut busy_stage = 0;
     let mut running = true;
+    let mut previous_wait: Option<dwell::Wait> = None;
     let sync_privacy = |ui: &mut Ui| {
         if let Some(epoch) = &privacy_epoch {
             ui.observe_privacy_epoch(epoch());
@@ -317,6 +319,8 @@ pub fn run_with_privacy_hooks(
     let terminal_result = (|| -> io::Result<()> {
         while running {
             let now = Instant::now();
+            let wall = std::time::SystemTime::now();
+            ui.dwell.observe_wait(previous_wait.take(), now, wall);
             match service.try_recv() {
                 Ok(done) => {
                     sync_privacy(&mut ui);
@@ -330,6 +334,7 @@ pub fn run_with_privacy_hooks(
             }
             sync_privacy(&mut ui);
             if ui.quit && !saved_ui {
+                ui.dwell.cancel();
                 ui.stop_prefix(false);
                 ui.cancel_list();
                 ui.cancel_bulk();
@@ -339,6 +344,9 @@ pub fn run_with_privacy_hooks(
             }
             if !ui.quit {
                 ui.tick(now);
+                // Do not enqueue a write behind another job. Even after a
+                // bounded input burst, an already-ready key beats a deadline.
+                ui.schedule_dwell(now, || event::poll(Duration::ZERO))?;
             } else {
                 ui.pending.retain(|j| match &j.req {
                     Request::Action { .. } => true,
@@ -409,6 +417,9 @@ pub fn run_with_privacy_hooks(
                 ui.dirty = false;
             }
             let delay = next_wait(&ui, Instant::now());
+            if ui.dwell.active() {
+                previous_wait = Some(dwell::Wait::new(now, wall, delay));
+            }
             if !running {
                 break;
             }
@@ -441,6 +452,12 @@ pub fn run_with_privacy_hooks(
             if ready {
                 sync_privacy(&mut ui);
                 let batch = Instant::now();
+                // The first article input can arm dwell when no previous wait
+                // was being measured. Guard that batch too: terminal processing
+                // can stall after selection and before the next loop top.
+                let first_dwell_wait = (previous_wait.is_none()
+                    && ui.options.auto_mark_read_delay.is_some())
+                .then(|| dwell::Wait::new(batch, std::time::SystemTime::now(), Duration::ZERO));
                 // A ready burst gets one frame; a single input never waits for a
                 // fixed frame gate. The bounded drain cannot starve the worker.
                 for _ in 0..8 {
@@ -474,11 +491,15 @@ pub fn run_with_privacy_hooks(
                         break;
                     }
                 }
+                if previous_wait.is_none() && ui.dwell.active() {
+                    previous_wait = first_dwell_wait;
+                }
             }
         }
         Ok(())
     })();
     ui.stop_prefix(false);
+    ui.dwell.cancel();
     ui.cancel_list();
     ui.cancel_bulk();
     let cleanup = service.close();
@@ -502,6 +523,7 @@ fn progress_stage(elapsed: Duration) -> u8 {
 fn next_wait(ui: &Ui, now: Instant) -> Duration {
     let mut wait = (ui.last_poll + ui.poll_interval()).saturating_duration_since(now);
     for due in [
+        ui.dwell_deadline(),
         ui.preview_at,
         ui.search_at,
         ui.scope_at,
@@ -558,11 +580,13 @@ fn apply_event(ui: &mut Ui, event: Event, decision: Option<&mut Instant>) -> &'s
             "paste"
         }
         Event::FocusGained => {
+            ui.dwell.focus(true);
             ui.redraw = true;
             ui.action_on("focus", vec![], "true");
             "focus"
         }
         Event::FocusLost => {
+            ui.dwell.focus(false);
             ui.action_on("focus", vec![], "false");
             "focus"
         }

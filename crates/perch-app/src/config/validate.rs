@@ -259,6 +259,10 @@ impl ConfigSet {
         )?;
         sort_order(&ui.articles.sort, &ui.articles.order)?;
         ensure(
+            ui.articles.checked_auto_mark_read_delay().is_some(),
+            "ui.articles.auto_mark_read_delay: use 100ms to 10m (e.g. 3s), even when auto_mark_read is false",
+        )?;
+        ensure(
             valid_width(&ui.layout.sidebar_width) && valid_width(&ui.layout.preview_width),
             "pane widths must be positive columns or percentages below 100%",
         )?;

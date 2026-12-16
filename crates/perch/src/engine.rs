@@ -6,7 +6,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
@@ -143,6 +143,9 @@ pub struct Engine {
     cancel_fetch: AtomicBool,
     version: AtomicU64,
     config_version: AtomicU64,
+    // Dwell-relevant changes only. A global settings generation would reset
+    // every pending dwell on an unrelated theme or logging adjustment.
+    auto_read_epoch: AtomicU64,
     privacy_epoch: Arc<AtomicU64>,
     last_maintenance: Mutex<Option<i64>>,
     last_user_activity: AtomicI64,
@@ -205,6 +208,7 @@ impl Engine {
             cancel_fetch: false.into(),
             version: 0.into(),
             config_version: 0.into(),
+            auto_read_epoch: 0.into(),
             privacy_epoch: Arc::new(AtomicU64::new(0)),
             last_maintenance: Mutex::new(None),
             last_user_activity: AtomicI64::new(now()),
@@ -220,6 +224,7 @@ impl Engine {
         self.cancel_fetch();
     }
     pub fn enter_database_recovery(&self, error: &anyhow::Error) {
+        self.auto_read_epoch.fetch_add(1, Ordering::Release);
         if error
             .downcast_ref::<storage::Error>()
             .is_some_and(|e| e.is_space_pressure() || e.is_durability_failure())
@@ -262,6 +267,9 @@ impl Engine {
     }
     pub fn probe_disk(&self) {
         if !self.read_only && self.resources.observe(&self.paths.data, &self.paths.cache) {
+            if self.resources.health().phase == Pressure::ReadOnly {
+                self.auto_read_epoch.fetch_add(1, Ordering::Release);
+            }
             self.config_version.fetch_add(1, Ordering::Release);
         }
     }
@@ -272,7 +280,7 @@ impl Engine {
         self.probe_disk();
         let _guard = lock(&self.write_gate);
         if self.paths.db.is_file() {
-            Store::reader(&self.paths.db)?.check()?;
+            Store::check_for_resume(&self.paths.db)?;
         }
         if !self.resources.resume() {
             return Err(fail(
@@ -361,6 +369,7 @@ impl Engine {
     }
 
     fn invalidate_private_jobs(&self) {
+        self.auto_read_epoch.fetch_add(1, Ordering::Release);
         self.privacy_epoch.fetch_add(1, Ordering::AcqRel);
         self.jobs.invalidate_private_jobs();
         lock(&self.notices).clear();
@@ -400,6 +409,30 @@ impl Engine {
     pub(crate) fn config_generation(&self) -> u64 {
         lock(&self.live).generation()
     }
+
+    /// Snapshot effective policy and its cancellation epoch together. The UI
+    /// still owns transient focus, selection and interaction eligibility.
+    pub(crate) fn auto_mark_read_policy(&self) -> (u64, Option<Duration>) {
+        let live = lock(&self.live);
+        (
+            self.auto_read_epoch.load(Ordering::Acquire),
+            self.active_dwell_delay(&live),
+        )
+    }
+
+    fn active_dwell_delay(&self, live: &LiveConfig) -> Option<Duration> {
+        if self.read_only
+            || self.stopping()
+            || live.is_recovery()
+            || live.privacy_held()
+            || self.startup_privacy_hold.load(Ordering::Acquire)
+            || self.allow_storage_work(Work::Small).is_err()
+        {
+            return None;
+        }
+        dwell_delay(live.current())
+    }
+
     #[cfg(test)]
     pub(crate) fn config_pending(&self) -> bool {
         lock(&self.live).has_pending()
@@ -556,6 +589,9 @@ impl Engine {
             control.apply(policy);
         }
         let activated = live.activate_candidate();
+        if activated && dwell_delay(old) != dwell_delay(live.current()) {
+            self.auto_read_epoch.fetch_add(1, Ordering::Release);
+        }
         self.startup_privacy_hold.store(false, Ordering::Release);
         if !self.read_only {
             self.privacy_checked_generation
@@ -777,17 +813,27 @@ impl Engine {
     }
 
     pub fn write<T>(&self, operation: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
-        let _guard = lock(&self.write_gate);
+        let guard = lock(&self.write_gate);
+        let result = self.with_writer(&guard, operation)?;
+        self.changed();
+        Ok(result)
+    }
+
+    // Keep admission, privacy checks and durable error handling identical for
+    // manual and conditional mutations. Only the caller knows whether a
+    // successful transaction actually advances the visible generation.
+    fn with_writer<T>(
+        &self,
+        _writer: &MutexGuard<'_, ()>,
+        operation: impl FnOnce(&Store) -> Result<T>,
+    ) -> Result<T> {
         self.guard_privacy()?;
         let result = self.open_writer().and_then(|db| {
             self.confirm_existing_privacy(&db)?;
             operation(&db)
         });
         match result {
-            Ok(result) => {
-                self.changed();
-                Ok(result)
-            }
+            Ok(result) => Ok(result),
             Err(error) => {
                 if error
                     .downcast_ref::<storage::Error>()
@@ -797,6 +843,7 @@ impl Engine {
                         .is_some_and(|e| e.kind() == std::io::ErrorKind::StorageFull)
                 {
                     self.resources.failed_write(&self.paths.cache);
+                    self.auto_read_epoch.fetch_add(1, Ordering::Release);
                     self.config_version.fetch_add(1, Ordering::Release);
                 } else if error
                     .downcast_ref::<storage::Error>()
@@ -1489,6 +1536,45 @@ impl Engine {
         self.write(|db| Ok(db.change(ids, &action, now())?))
     }
 
+    /// Return the exact generation transition and sparse count decrement only
+    /// for a committed delayed read. Stale work must not dirty the UI caches.
+    pub(crate) fn auto_mark_read(
+        &self,
+        id: i64,
+        read_epoch: i64,
+        policy_epoch: u64,
+        delay_ms: u64,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Option<(u64, u64, storage::UnreadCounts)>> {
+        let authorize = || {
+            let live = lock(&self.live);
+            if self.active_dwell_delay(&live) != Some(Duration::from_millis(delay_ms))
+                || self.auto_read_epoch.load(Ordering::Acquire) != policy_epoch
+                || !self.focused.load(Ordering::Acquire)
+                || cancel.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            // No policy publication between the final check and SQLite commit.
+            Some(live)
+        };
+        if authorize().is_none() {
+            return Ok(None);
+        }
+        let guard = lock(&self.write_gate);
+        if authorize().is_none() {
+            return Ok(None);
+        }
+        let before = self.version();
+        let changed = self.with_writer(&guard, |db| {
+            Ok(db.auto_mark_read(id, read_epoch, now(), authorize)?)
+        })?;
+        Ok(changed.map(|impact| {
+            self.changed();
+            (before, self.version(), impact)
+        }))
+    }
+
     fn import(&self, args: ImportArgs, format: Format) -> Result<Output> {
         self.import_observed(args, format, None)
     }
@@ -1904,12 +1990,17 @@ impl Engine {
                     ));
                 }
                 self.write(|db| {
-                    Ok(db.restore_profile_with_state_checked(
+                    db.restore_profile_with_state_checked(
                         &path,
                         &self.paths.config,
                         restore_ui_state.then_some(self.paths.state.join("view-v1.json").as_path()),
                         Self::validate_archived_settings,
-                    )?)
+                    )?;
+                    // A replacement database may reuse both an article ID and
+                    // its epoch. Reject selections from the previous profile.
+                    self.auto_read_epoch.fetch_add(1, Ordering::Release);
+                    self.config_version.fetch_add(1, Ordering::Release);
+                    Ok(())
                 })?;
                 let _ = self.poll_config();
                 render(format, json!({"restored":true}))
@@ -1986,6 +2077,13 @@ impl Engine {
     }
 }
 
+fn dwell_delay(settings: &ConfigSet) -> Option<Duration> {
+    let articles = &settings.config.ui.articles;
+    articles
+        .auto_mark_read
+        .then(|| articles.auto_mark_read_delay())
+}
+
 fn build_admission(settings: &ConfigSet) -> Arc<Admission> {
     let refresh = &settings.config.refresh;
     let spacing = std::time::Duration::from_millis(
@@ -2055,4 +2153,207 @@ fn display_article(article: Article, full: bool) -> Result<Value> {
 
 fn looks_secret(input: &str) -> bool {
     fetch::sensitive_url(input)
+}
+
+#[cfg(test)]
+mod dwell_tests {
+    use super::*;
+    use crate::cli::Ids;
+
+    fn fixture() -> Result<(tempfile::TempDir, Engine, Article)> {
+        let tmp = tempfile::tempdir()?;
+        let paths = Paths::resolve(&config::Options {
+            config_dir: Some(tmp.path().join("config")),
+            data_dir: Some(tmp.path().join("data")),
+            ..Default::default()
+        })?;
+        fs::create_dir_all(&paths.config)?;
+        let engine = Engine::new(paths, false)?;
+        engine.ensure_database()?;
+        let row = engine.write(|db| {
+            let feed = db.add_feed(&Feed {
+                url: "https://dwell.invalid/feed".into(),
+                folder: "Parent/Child".into(),
+                ..Default::default()
+            })?;
+            let story = Entry {
+                external_id: Some("1".into()),
+                title: "Synthetic dwell".into(),
+                url: "https://dwell.invalid/1".into(),
+                ..Default::default()
+            };
+            let id = db.ingest(feed, &[story], now())?.new[0];
+            Ok(db.article(id)?)
+        })?;
+        Ok((tmp, engine, row))
+    }
+
+    fn fire(engine: &Engine, article: &Article, epoch: u64, ms: u64) -> Result<bool> {
+        Ok(engine
+            .auto_mark_read(article.id, article.read_epoch, epoch, ms, Arc::default())?
+            .is_some())
+    }
+
+    #[test]
+    fn cli_mutations_guard_the_logical_row_not_the_entire_profile() -> Result<()> {
+        let (_tmp, engine, row) = fixture()?;
+        let (policy, delay) = engine.auto_mark_read_policy();
+        assert_eq!(delay, Some(Duration::from_secs(3)));
+        let ids = || Ids { ids: vec![row.id] };
+        for edit in [ArticleCmd::Read(ids()), ArticleCmd::Unread(ids())] {
+            engine.execute_ipc(Command::Article(edit), Format::Json, false)?;
+        }
+        let version = engine.version();
+        assert!(!fire(&engine, &row, policy, 3000)?);
+        assert_eq!(engine.version(), version);
+        let current = engine.read(|db| Ok(db.article(row.id)?))?;
+        assert_ne!(current.read_epoch, row.read_epoch);
+        engine.change(&[row.id], Change::Star(true))?;
+        let version = engine.version();
+        let (before, after, delta) = engine
+            .auto_mark_read(row.id, current.read_epoch, policy, 3000, Arc::default())?
+            .expect("fresh deliberate selection");
+        assert_eq!((before, after), (version, version + 1));
+        assert_eq!((delta.total, delta.starred), (1, 1));
+        assert_eq!(delta.folders["Parent"], 1);
+        assert_eq!(delta.folders["Parent/Child"], 1);
+        assert_eq!(delta.feeds[&row.entry.feed_id], 1);
+        assert!(!fire(&engine, &current, policy, 3000)?);
+        assert_eq!(engine.version(), after);
+        assert_eq!(engine.read(|db| Ok(db.unread()?))?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn stale_request_is_denied_after_cancellation_while_writer_is_reserved() -> Result<()> {
+        let (_tmp, engine, row) = fixture()?;
+        let (policy, _) = engine.auto_mark_read_policy();
+        let version = engine.version();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let start = std::sync::Barrier::new(2);
+        let result = std::thread::scope(|threads| {
+            let guard = lock(&engine.write_gate);
+            let pending = threads.spawn(|| {
+                start.wait();
+                engine.auto_mark_read(row.id, row.read_epoch, policy, 3000, cancel.clone())
+            });
+            start.wait();
+            cancel.store(true, Ordering::Release);
+            drop(guard);
+            pending.join().unwrap()
+        })?;
+        assert!(result.is_none());
+        assert_eq!(engine.version(), version);
+        assert_eq!(engine.read(|db| Ok(db.article(row.id)?))?, row);
+        Ok(())
+    }
+
+    #[test]
+    fn deny_read_only_focus_shutdown_recovery_and_space_pressure() -> Result<()> {
+        let (_tmp, engine, row) = fixture()?;
+        let (policy, _) = engine.auto_mark_read_policy();
+        let version = engine.version();
+        let blocked = |app: &Engine| -> Result<()> {
+            assert_eq!(app.auto_mark_read_policy().1, None);
+            assert!(!fire(app, &row, app.auto_mark_read_policy().0, 3000)?);
+            Ok(())
+        };
+        blocked(&Engine::new(engine.paths.clone(), true)?)?;
+        engine.focused.store(false, Ordering::Release);
+        assert!(!fire(&engine, &row, policy, 3000)?);
+        engine.focused.store(true, Ordering::Release);
+        engine.startup_privacy_hold.store(true, Ordering::Release);
+        blocked(&engine)?;
+        engine.startup_privacy_hold.store(false, Ordering::Release);
+        let stopping = Engine::new(engine.paths.clone(), false)?;
+        stopping.stop();
+        blocked(&stopping)?;
+        let recovery = Engine::new(engine.paths.clone(), false)?;
+        recovery.enter_database_recovery(&anyhow::anyhow!("isolated fixture"));
+        blocked(&recovery)?;
+        fs::write(engine.paths.config.join("config.toml"), "invalid TOML")?;
+        let invalid = Engine::new(engine.paths.clone(), false)?;
+        assert!(invalid.in_recovery());
+        blocked(&invalid)?;
+        engine.resources.failed_write(&engine.paths.cache);
+        blocked(&engine)?;
+        assert_eq!(engine.version(), version);
+        assert_eq!(Store::reader(&engine.paths.db)?.article(row.id)?, row);
+        Ok(())
+    }
+
+    #[test]
+    fn hot_reload_only_retires_effective_dwell_policy_changes() -> Result<()> {
+        let (_tmp, engine, row) = fixture()?;
+        let refresh = |text: &str, valid: bool| -> Result<()> {
+            fs::write(engine.paths.config.join("config.toml"), text)?;
+            let timeout = Instant::now() + Duration::from_secs(7);
+            loop {
+                match engine.poll_config() {
+                    Ok(false) => {}
+                    Ok(true) if valid => return Ok(()),
+                    Err(_) if !valid => return Ok(()),
+                    other => bail!("Unexpected reload result: {other:?}"),
+                }
+                if Instant::now() >= timeout {
+                    bail!("Dwell policy reload timed out");
+                }
+                std::thread::sleep(Duration::from_millis(110));
+            }
+        };
+        let original = engine.auto_mark_read_policy();
+        assert!(!fire(&engine, &row, original.0, 1000)?);
+        refresh(
+            "[ui]\nguide=false\n[ui.articles]\nauto_mark_read_delay='3000ms'\n",
+            true,
+        )?;
+        assert_eq!(engine.auto_mark_read_policy(), original);
+        refresh("[ui.articles]\nauto_mark_read_delay='0ms'\n", false)?;
+        assert_eq!(engine.auto_mark_read_policy(), original);
+        refresh("[ui.articles]\nauto_mark_read=false\n", true)?;
+        let disabled = engine.auto_mark_read_policy();
+        assert!(disabled.0 > original.0 && disabled.1.is_none());
+        assert!(!fire(&engine, &row, original.0, 3000)?);
+        refresh("[ui.articles]\nauto_mark_read=true\n", true)?;
+        let resumed = engine.auto_mark_read_policy();
+        assert!(resumed.0 > disabled.0);
+        assert_eq!(resumed.1, original.1);
+        assert!(!fire(&engine, &row, original.0, 3000)?);
+        refresh("[ui.articles]\nauto_mark_read_delay='500ms'\n", true)?;
+        let short = engine.auto_mark_read_policy();
+        assert!(short.0 > resumed.0);
+        assert_eq!(short.1, Some(Duration::from_millis(500)));
+        assert!(!fire(&engine, &row, resumed.0, 3000)?);
+        assert!(fire(&engine, &row, short.0, 500)?);
+        Ok(())
+    }
+
+    #[test]
+    fn restore_invalidates_old_profile_even_with_identical_article_ids_and_epochs() -> Result<()> {
+        let (tmp, engine, row) = fixture()?;
+        let path = tmp.path().join("copy.db");
+        let (policy, _) = engine.auto_mark_read_policy();
+        engine.backup(
+            BackupCmd::Create {
+                path: Some(path.clone()),
+                include_history: false,
+                include_ui_state: false,
+            },
+            Format::Json,
+        )?;
+        engine.backup(
+            BackupCmd::Restore {
+                path,
+                yes: true,
+                restore_ui_state: false,
+            },
+            Format::Json,
+        )?;
+        assert_eq!(engine.read(|db| Ok(db.article(row.id)?))?, row);
+        assert!(!fire(&engine, &row, policy, 3000)?);
+        let next = engine.auto_mark_read_policy().0;
+        assert!(next > policy);
+        assert!(fire(&engine, &row, next, 3000)?);
+        Ok(())
+    }
 }

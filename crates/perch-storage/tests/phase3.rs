@@ -198,7 +198,7 @@ fn migrate_legacy_representatives_and_restore_verified_keys() -> Result<()> {
     )?;
     drop(raw);
     let db = Store::open(&old)?;
-    assert_eq!(db.stats()?.version, 4);
+    assert_eq!(db.stats()?.version, 5);
     db.check()?;
     let before = std::fs::read_dir(dir.path())?
         .flatten()

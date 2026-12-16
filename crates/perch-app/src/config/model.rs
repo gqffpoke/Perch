@@ -2,7 +2,7 @@
 use super::{Result, duration_ms, size_bytes};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 // Keep the Rust defaults, TOML defaults and schema in a single declaration.
 macro_rules! settings {
@@ -107,7 +107,32 @@ settings! {
         /// Default sort field.
         sort:String="fetched".into(),
         /// asc or desc.
-        order:String="desc".into()
+        order:String="desc".into(),
+        /// Mark an unread article as read after the cursor stays on it. Set false to disable this timer.
+        auto_mark_read:bool=true,
+        /// Delay from 100ms through 10m inclusive. Use a whole number with ms, s, or m, even when the timer is disabled.
+        auto_mark_read_delay:String="3s".into()
+    }
+}
+impl Articles {
+    pub(super) fn checked_auto_mark_read_delay(&self) -> Option<Duration> {
+        duration_ms(&self.auto_mark_read_delay)
+            .ok()
+            .and_then(|ms| u64::try_from(ms).ok())
+            .filter(|ms| (100..=600_000).contains(ms))
+            .map(Duration::from_millis)
+    }
+
+    /// Continuous selection time, independent of the enable switch.
+    ///
+    /// Profile validation rejects invalid values. An unchecked, directly
+    /// constructed model falls back to three seconds, never a zero delay.
+    ///
+    ///     let articles = perch_app::config::Articles::default();
+    ///     assert_eq!(articles.auto_mark_read_delay(), std::time::Duration::from_secs(3));
+    pub fn auto_mark_read_delay(&self) -> Duration {
+        self.checked_auto_mark_read_delay()
+            .unwrap_or(Duration::from_secs(3))
     }
 }
 settings! {

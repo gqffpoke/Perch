@@ -189,7 +189,7 @@ fn candidates(expr: &Query) -> (String, String) {
 
 const ENTRY: &str = "e.id,e.feed_id,e.external_id,e.title,e.url,e.author,e.published";
 const CONTENT: &str = "coalesce(c.summary,''),coalesce(c.body,''),coalesce(c.attachments,'[]')";
-const STATE: &str = "a.id,s.read_at,s.starred,s.read_later,s.hidden,s.acknowledged<a.revision,a.revision,a.fetched,a.updated,s.score";
+const STATE: &str = "a.id,s.read_at,s.starred,s.read_later,s.hidden,s.acknowledged<a.revision,a.revision,a.fetched,a.updated,s.score,s.read_epoch";
 const TAGS: &str = "(SELECT json_group_array(name) FROM article_tags t WHERE t.article_id=a.id AND coalesce(t.manual,t.automatic)=1)";
 const SOURCES: &str =
     "(SELECT json_group_array(DISTINCT feed_id) FROM feed_entries e2 WHERE e2.article_id=a.id)";
@@ -221,8 +221,9 @@ fn article(r: &Row<'_>) -> rusqlite::Result<Article> {
         fetched: r.get(17)?,
         updated: r.get(18)?,
         score: r.get(19)?,
-        tags: json(r, 20)?,
-        sources: json(r, 21)?,
+        read_epoch: r.get(20)?,
+        tags: json(r, 21)?,
+        sources: json(r, 22)?,
         matched: vec![],
     })
 }
@@ -245,7 +246,7 @@ fn source_fields(r: &Row<'_>, base: usize) -> rusqlite::Result<SourceFields> {
 }
 
 fn document(r: &Row<'_>) -> rusqlite::Result<Document> {
-    document_with_source(r, source_fields(r, 22)?)
+    document_with_source(r, source_fields(r, 23)?)
 }
 
 fn document_with_source(r: &Row<'_>, source: SourceFields) -> rusqlite::Result<Document> {
@@ -262,7 +263,7 @@ fn document_with_source(r: &Row<'_>, source: SourceFields) -> rusqlite::Result<D
         url: e.url,
         feed: source.feed,
         folder: source.folder,
-        tags: json(r, 20)?,
+        tags: json(r, 21)?,
         feed_tags: source.tags,
         read_at: r.get(11)?,
         published: e.published,

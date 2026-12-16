@@ -2,10 +2,14 @@
 //! All absolute times on this boundary are Unix milliseconds.
 
 /// Runtime inputs, updated atomically with [Response::Options].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// Do not submit commands that mutate the profile.
     pub read_only: bool,
+    /// Validated list dwell interval, or None when automatic reading is off.
+    pub auto_mark_read_delay: Option<std::time::Duration>,
+    /// Changes only with the effective dwell policy, including off/on cycles.
+    pub auto_mark_read_epoch: u64,
     /// Effective configuration object with ui, reader, ... keys.
     pub config: serde_json::Value,
     /// Object of context names to key/command pairs.
@@ -22,11 +26,30 @@ pub struct Options {
     pub ui_state: Option<serde_json::Value>,
 }
 
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            read_only: false,
+            auto_mark_read_delay: Some(std::time::Duration::from_secs(3)),
+            auto_mark_read_epoch: 0,
+            config: Default::default(),
+            keymap: Default::default(),
+            theme: Default::default(),
+            recovery: None,
+            privacy_held: false,
+            privacy_epoch: 0,
+            ui_state: None,
+        }
+    }
+}
+
 /// Lightweight row; full text is fetched only for the current selection.
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     /// Stable article identifier.
     pub id: i64,
+    /// Article-local version for rejecting stale delayed reads.
+    pub read_epoch: i64,
     /// Article headline.
     pub title: String,
     /// Representative feed name.
@@ -194,6 +217,20 @@ pub enum Request {
     },
     /// Full article by id, with no state changes.
     Article(i64),
+    /// Recheck eligibility at the writer. Return [Response::AutoRead] only on
+    /// commit or [Response::Idle] if the selection or policy is no longer valid.
+    AutoMarkRead {
+        /// Stable logical article, never a rank in the displayed page.
+        id: i64,
+        /// State/content generation that was displayed when timing began.
+        read_epoch: i64,
+        /// Effective policy generation that authorized this delay.
+        policy_epoch: u64,
+        /// Effective delay, in milliseconds.
+        delay_ms: u64,
+        /// This selection's cancellation token; check through the commit boundary.
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
     /// Persist image bytes only inside the backend's privacy permission gate.
     #[cfg(feature = "inline-images")]
     SaveImage(ImageSave),
@@ -249,6 +286,10 @@ pub enum Request {
 pub enum Response {
     /// Requested page.
     List(Page),
+    /// A dwell write committed. Merge only an authoritative row and badges for
+    /// the same frozen snapshot. If no page could be read back, normal Poll
+    /// must still see the modification and fetch fresh rows.
+    AutoRead(Option<Page>),
     /// Requested article.
     Article(Article),
     /// A transient success message.

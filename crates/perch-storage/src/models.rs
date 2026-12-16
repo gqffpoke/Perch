@@ -55,6 +55,10 @@ pub struct Article {
     pub id: i64,
     pub entry: Entry,
     pub read_at: Option<i64>,
+    /// Opaque per-article guard for delayed reads. Never expose it as CLI data
+    /// or restore it from an untrusted serialized listing.
+    #[serde(skip)]
+    pub read_epoch: i64,
     pub starred: bool,
     pub read_later: bool,
     pub hidden: bool,

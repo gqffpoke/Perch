@@ -1,6 +1,6 @@
 # 詳細仕様の再監査
 
-製品仕様の代わりではない。第4次の監査に、第5次で再検証した実行入口・境界を追記する。要求ID別の採否は[検証記録](release-verification.md)、全設定は[設定経路](configuration-audit.md)、性能は[SQLite実測](../../crates/perch-storage/VERIFICATION.md)と[実行時計測](runtime-probes.md)、実機手順は[Windowsデスクトップ](windows-desktop.md)を参照。
+製品仕様の代わりではない。第4・5次の監査と第6次で変わる自動既読の範囲を分ける。要求ID別の採否は[検証記録](release-verification.md)、全設定は[設定経路](configuration-audit.md)、性能は[SQLite実測](../../crates/perch-storage/VERIFICATION.md)と[実行時計測](runtime-probes.md)、実機手順は[Windowsデスクトップ](windows-desktop.md)を参照。
 
 | 判定 | 意味 |
 |---|---|
@@ -28,6 +28,7 @@
 
 | 詳細 | 判定と根拠 |
 |---|---|
+| カーソル滞在による自動既読（第6次） | **実装済み・追加検証が必要**: [期限と入力](../../crates/perch-tui/src/dwell.rs)、[設定・実TUI＋IPC](../../crates/perch/tests/tui_ipc_flow/dwell.rs)、[DB v5の世代・競合と移行](../../crates/perch-storage/tests/dwell.rs)。`dwell_commit_failure_rolls_back_state_and_generation` で確定失敗を検査。自動試験の結果は[第6次の判定](release-verification.md)、端末のフォーカス通知と物理スリープは実機で別判定。 |
 | 初見、既読、スター、後読、非表示、更新確認、Undo／Redo | **実装済み・検証済み**: DBのライフサイクル、`real_reader_forwards_cli_changes_and_restores_terminal`、`visible_row_edits_survive_resize_and_filter_without_losing_selection`、取消とcommit障害で状態・Undoを再照合。 |
 | 複数配信元、分離／再取込、代表選択、保護コンテンツと公開 | **実装済み・検証済み**: `indexed_order_tracks_mutations_without_changing_frozen_ordinals`、`migrate_and_restore_legacy_archived_choices_using_a_live_source`、`restricted_sources_do_not_pollute_public_content_or_indices`。配信元を除外しても対応する公開本文と索引を別判定。 |
 | 保持期限と保護 | **実装済み・検証済み**: `retention_precedence_and_protection_matrix`／`maintenance_honors_finite_feed_override_while_global_is_unlimited_and_offline`。既読期限、未読・スター・手動タグ等、全体／フィードの無制限・上限とオフライン時のフィード指定。長時間の非累積は別。 |
@@ -61,7 +62,7 @@
 | 大量の同期IPC一覧 | **実装済み・検証済み**: TUI転送した `search`／`article list` は一致10,000件または動的な投影メタデータ4MiBの超過を終了2で拒否し、切り詰めない。小結果・指定上限・正確な件数・単体CLI非適用を[両OSで検証](cli-phase5.md)。IPCフレーム上限・OSメモリ上限とは別。 |
 | ジョブの待機・取消・結果・上限、終了と排他 | **実装済み・検証済み**: `bounded_background_jobs_and_exclusive_commands` の更新、OPML、ルール、バックアップ、検索、整合性と結果、復元との排他、`a_full_queue_refuses_further_work_and_drain_retains_results`／`a_result_over_the_history_bound_cannot_fill_memory`。読取プロファイルの通常CLIと、書込みを伴うジョブを分ける。外部HTTP実部署の長時間安定性、未対応の全コマンドを含めない。 |
 | 設定候補と有効世代、障害時 | **実装済み・検証済み（隔離）**: `staged_generation_retries_without_publishing_failed_application`／`superseding_invalid_bundle_keeps_safety_holds_without_publishing`。未適用の値と既存世代、コミット前のファイル群の再照合、不正な新候補に入れ替わっても制限維持、再編集なしの再試行を検査。[ADR 003](../adr/003-transactional-config-reload.md)にDB・ログ・通信と端末の境界。 |
-| 復元・移行の排他 | **実装済み・検証済み**: v4ストレージと `migrate_legacy_representatives_and_restore_verified_keys`、`migrate_and_restore_legacy_archived_choices_using_a_live_source`、`migration_ddl_failure_rolls_back_and_keeps_recovery_copy`。v2/v3を含む旧DBの移行、旧バックアップのv4復元、書込一時失敗の退避。 |
+| 復元・移行の排他 | **実装済み・検証済み**: 第5次までのv4ストレージと `migrate_legacy_representatives_and_restore_verified_keys`、`migrate_and_restore_legacy_archived_choices_using_a_live_source`、`migration_ddl_failure_rolls_back_and_keeps_recovery_copy`。v2/v3を含む旧DBの移行、旧バックアップのv4復元、書込一時失敗の退避。 |
 | 別プロファイル復元、設定、履歴、UI | **実装済み・検証済み**: `secret_free_profile_backup_and_tampered_restore`、`backup_does_not_follow_configuration_links`、`opt_in_backup_and_restore_ui_and_history` と配布物。履歴とUIは既定除外し明示で保存、機密値を持ち出さず、展開した実行ファイルから別ルートで一致を確認。第5次は `invalid_or_inactive_config_cannot_publish_or_rotate_restorable_backups` で不正／未反映設定を含む復元不能な候補を公開せず、旧正常世代を消さない。 |
 | 自動世代、容量、最新正常の保護 | **実装済み・検証済み**: `daily_backups` は専用フォルダーに所有マーカーを必要とし、当日分を作成・SQLite整合性検査後にだけ旧世代を整理する。最新分が上限超過でも保持、サイズと世代数の上限は旧世代に適用。 `rotation_only_selects_exact_dated_automatic_filenames` で正確な自動命名を確認。 `automatic_backup_rotates_real_generations_and_keeps_latest_over_capacity` と `corrupt_today_does_not_rotate_the_previous_valid_automatic_backup` をWindows／WSL2で実行し、正常DBの世代・容量、当日破損時の旧正常世代、将来名・不正名、専用フォルダー外の手動・移行前退避のバイト不変を確認。 |
 | 圧縮・索引の除外 | **評価して非採用**: 第2次の隔離した合成2,500件、各5回で形式比較。SQLite12.84 MB、全体gzip1.62 MB（−87.4%）、FTS索引の一部を省いたgzip1.43 MB（gzipよりさらに−11.6%）。省略時は展開・再索引の中央値326 msが必要で、再索引前は構造検査を通っても期待147件の検索が0件。0.1.0は索引を含むネイティブSQLiteを採用し、gzip・索引省略を利用者向け機能として提供しない。 |
@@ -79,4 +80,4 @@
 | 実Windowsトースト・クリックと実Linuxデスクトップ | **実装済み・実機環境待ち**: 状態とコールバックを実機の横断結果として扱わない。Windowsは[専用手順](windows-desktop.md)。 |
 | 認証付きの保存、URL、ログ、OPML、バックアップ | **実装済み・検証済み**: `revoked_content_and_signed_attachment_urls_are_not_searchable`、`credential_profile_reload_drops_old_response_and_disables_private_validators`、`nested_secrets_and_token_fragments_do_not_cross_opml`、`proxy_and_ca_settings_do_not_disclose_credential_values`。SQLiteの不用意な公開を防ぐ試験に加え、`a_privacy_epoch_invalidates_a_finished_search_and_stops_pending_reads` で古い検索ジョブ結果と保護中の再読出を制限。`entering_recovery_scrubs_private_state_and_rejects_old_results_until_reloaded` でTUIの保持内容を破棄する。既存のバックアップや過去の媒体は消去しない。 |
 | TUI終了後の内部処理・外部アプリ | **実装済み・検証済み（自動範囲）**: `broken_terminal_cancels_after_work_started_and_joins_before_return`、`graceful_shutdown_drains_accepted_requests`、実PTYのlock・termios復元、取得途中の終了を確認。起動済み外部アプリを終了させる仕様ではない。 |
-| 7日間完走・定常時の資源非累積 | **実装済み・追加検証が必要**: バイナリを固定した実時間試験2件は進行中。短時間試験、試験ルートの生存、完走、定常期資源の判定を[別々に記録](long-run.md)。 |
+| 7日間完走・定常時の資源非累積 | **実装済み・追加検証が必要**: 第2・3・5次は[計画中断](long-run.md)。第6次では未実施・再試験保留。短時間試験から完走や定常期の資源非累積を推定しない。 |

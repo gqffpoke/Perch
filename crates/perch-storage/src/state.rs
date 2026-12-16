@@ -1,4 +1,4 @@
-use crate::{Change, ChangePlan, Error, Result, Scalar, Store};
+use crate::{Change, ChangePlan, Error, Result, Scalar, Store, UnreadCounts};
 use perch_core::{Effects, Manual, normalize};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -160,6 +160,17 @@ fn simple(
         undo_bytes,
         undo_limit: MAX_BYTES,
     };
+    if kind == "read" && !value && mode != Mode::Plan && changed < selected {
+        // A repeated explicit unread is still an instruction not to let an
+        // already queued dwell override it. The normal update omits these
+        // no-ops, so invalidate only their tokens without inventing history.
+        db.execute(
+            "UPDATE article_states SET read_epoch=read_epoch+1
+             WHERE article_id IN (SELECT id FROM selection)
+               AND read_at IS NULL AND manual_read=0",
+            [],
+        )?;
+    }
     match mode {
         Mode::Plan => {}
         Mode::Tracked(limit) => {
@@ -513,7 +524,101 @@ fn compound(
     Ok(plan)
 }
 
+// The touched logical article was visible and unread before the update.
+// Match collect_unread's deduplication, including an archived and a live
+// delivery of the same story. Walk only its own feeds and ancestor chains,
+// never the global unread index or a materialized tree of every folder.
+fn dwell_impact(db: &Connection, id: i64) -> Result<UnreadCounts> {
+    let mut statement = db.prepare_cached(
+        "SELECT f.id,f.archived,s.starred,s.read_later,s.acknowledged<a.revision,
+            CASE WHEN f.archived OR f.folder_id IS NULL THEN '' ELSE (
+                WITH RECURSIVE chain(parent,path) AS (
+                    SELECT parent_id,name FROM folders WHERE id=f.folder_id
+                    UNION ALL
+                    SELECT p.parent_id,p.name||'/'||c.path
+                    FROM chain c JOIN folders p ON p.id=c.parent
+                ) SELECT path FROM chain WHERE parent IS NULL
+            ) END
+         FROM article_states s CROSS JOIN articles a ON a.id=s.article_id
+         CROSS JOIN feed_entries e INDEXED BY delivery_feed_cover ON e.article_id=a.id
+         CROSS JOIN feeds f ON f.id=e.feed_id
+         WHERE s.article_id=?",
+    )?;
+    let mut rows = statement.query([id])?;
+    let mut impact = UnreadCounts::default();
+    while let Some(row) = rows.next()? {
+        impact.starred = row.get(2)?;
+        impact.read_later = row.get(3)?;
+        if row.get::<_, bool>(1)? {
+            impact.archived = 1;
+            continue;
+        }
+        impact.total = 1;
+        impact.unconfirmed = row.get(4)?;
+        impact.feeds.insert(row.get(0)?, 1);
+        let mut path: String = row.get(5)?;
+        loop {
+            impact.folders.insert(path.clone(), 1);
+            let Some(end) = path.rfind('/') else {
+                break;
+            };
+            path.truncate(end);
+        }
+    }
+    if impact.total == 0 && impact.archived == 0 {
+        return Err(Error::Invalid("Selected article has no deliveries"));
+    }
+    Ok(impact)
+}
+
 impl Store {
+    /// Conditionally mark one logical article read after a continuous dwell.
+    /// The epoch must come from the selected row, not a fresh lookup at expiry.
+    /// Pending updates, explicit overrides and Undo/Redo history are untouched.
+    /// Returns the exact sparse unread-count decrement, or `None` on stale,
+    /// hidden, already-read, removed or cancelled selections.
+    ///
+    /// The authorization callback runs after writer admission and immediately
+    /// before commit. It must be fast and never access the database. Returning
+    /// `None` rolls back; the last successful permission guard lives through
+    /// commit. As elsewhere, cancellation after this boundary cannot undo it.
+    ///
+    /// # Errors
+    /// Reports a read-only profile, missing delivery or database failure.
+    ///
+    /// ```
+    /// # fn example(db: &perch_storage::Store, selected: &perch_storage::Article,
+    /// #            now_ms: i64) -> perch_storage::Result<()> {
+    /// let delta = db.auto_mark_read(selected.id, selected.read_epoch, now_ms, || Some(()))?;
+    /// # Ok(()) }
+    /// ```
+    pub fn auto_mark_read<G>(
+        &self,
+        id: i64,
+        read_epoch: i64,
+        now: i64,
+        authorize: impl Fn() -> Option<G>,
+    ) -> Result<Option<UnreadCounts>> {
+        let tx = self.write()?;
+        if authorize().is_none() {
+            return Ok(None);
+        }
+        let changed = tx.execute(
+            "UPDATE article_states SET read_at=?1
+             WHERE article_id=?2 AND read_epoch=?3 AND read_at IS NULL AND hidden=0",
+            params![now, id, read_epoch],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let impact = dwell_impact(&tx, id)?;
+        let Some(_permit) = authorize() else {
+            return Ok(None);
+        };
+        tx.commit()?;
+        Ok(Some(impact))
+    }
+
     /// Remove stale logical article IDs while retaining selection order and duplicates.
     /// Processes bounded chunks in one read snapshot without loading article metadata.
     ///

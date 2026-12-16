@@ -105,12 +105,13 @@ pub struct Store {
 }
 
 const APP_ID: i64 = 0x50455243;
-const SCHEMA: i64 = 4;
-const MIGRATIONS: [&str; 4] = [
+const SCHEMA: i64 = 5;
+const MIGRATIONS: [&str; 5] = [
     include_str!("../migrations/001.sql"),
     include_str!("../migrations/002.sql"),
     include_str!("../migrations/003.sql"),
     include_str!("../migrations/004.sql"),
+    include_str!("../migrations/005.sql"),
 ];
 
 fn version(db: &Connection) -> Result<i64> {
@@ -128,6 +129,16 @@ fn version(db: &Connection) -> Result<i64> {
         return Err(Error::Invalid("Not a Perch database"));
     }
     Ok(v)
+}
+
+fn configure(db: &Connection) -> Result<()> {
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-16384;",
+    )?;
+    db.set_prepared_statement_cache_capacity(96);
+    order_keys::register(db)?;
+    Ok(())
 }
 
 impl Store {
@@ -175,6 +186,32 @@ impl Store {
         Self::connect(path.as_ref(), true, None)
     }
 
+    /// Verify an existing profile before explicitly resuming writes.
+    /// Supported legacy databases pass this read-only check without being
+    /// opened as live readers. Their normal writer open still requires a
+    /// validated safety copy before any migration.
+    ///
+    /// # Errors
+    /// Rejects unknown, corrupt, incompatible or interrupted profiles.
+    pub fn check_for_resume(path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        Self::reject_pending_restore(path)?;
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        configure(&db)?;
+        match version(&db)? {
+            0 => Err(Error::Invalid("Not a Perch database")),
+            SCHEMA => backup::validate(&db),
+            _ => {
+                if db.scalar::<String, _>("PRAGMA integrity_check", [])? != "ok"
+                    || db.prepare("PRAGMA foreign_key_check")?.exists([])?
+                {
+                    return Err(Error::Invalid("Profile integrity check failed"));
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn connect(path: &Path, readonly: bool, marker: Option<fn(&'static str)>) -> Result<Self> {
         let mark = |stage| {
             if let Some(callback) = marker {
@@ -195,12 +232,7 @@ impl Store {
             )?
         };
         mark("sqlite_open_handle");
-        db.busy_timeout(Duration::from_secs(5))?;
-        db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-16384;",
-        )?;
-        db.set_prepared_statement_cache_capacity(96);
-        order_keys::register(&db)?;
+        configure(&db)?;
         let old = version(&db)?;
         mark("sqlite_schema_checked");
         if readonly {
@@ -210,7 +242,7 @@ impl Store {
             db.execute_batch("PRAGMA query_only=ON;")?;
         } else {
             if old > 0 && old < SCHEMA {
-                backup::safety_copy(&db, path, "migration")?;
+                backup::safety_copy(&db, path, "migration", marker)?;
             }
             db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=1000; PRAGMA journal_size_limit=33554432;")?;
             mark("sqlite_wal_ready");
@@ -229,6 +261,8 @@ impl Store {
                 if (1..4).contains(&current) {
                     order_keys::fill(&tx)?;
                 }
+                #[cfg(test)]
+                fault::point(fault::Fault::Commit)?;
                 tx.commit()?;
                 mark("sqlite_migration_complete");
             }

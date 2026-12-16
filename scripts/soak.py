@@ -189,6 +189,9 @@ def exercise(args) -> int:
     config_text = (
         'schema_version = 1\n[network.proxy]\nmode = "off"\n'
         '[general]\nremember_ui = true\n'
+        # This workload checks that only the batch/Undo pair changes unread
+        # state, including across five-minute pauses after keyboard navigation.
+        '[ui.articles]\nauto_mark_read = false\n'
         '[refresh]\nstartup = false\ninterval = "manual"\n'
         '[storage]\nretention = "unlimited"\n'
         '[notifications]\nenabled = false\n'

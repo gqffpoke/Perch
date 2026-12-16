@@ -1,6 +1,6 @@
 # Using Perch
 
-[Default keys](keys.md) · [CLI commands](cli.md) · [All configuration fields and schemas](configuration.md) · [Troubleshooting](#troubleshooting)
+[Automatic read marking](#automatic-read-marking) · [Default keys](keys.md) · [CLI commands](cli.md) · [All configuration fields and schemas](configuration.md) · [Troubleshooting](#troubleshooting)
 
 ## Installation
 
@@ -20,6 +20,8 @@ Extract into an empty directory. Use `.\perch.exe` or `./perch` in place of `per
 Open a UTF-8 terminal. A font with Japanese coverage is recommended. At 160 × 45 columns and rows, the default layout has a subscription tree, article list, and preview. The preview collapses first when space is limited.
 
 ![Captured 160-column terminal using the end-to-end test's synthetic feed](reader.svg)
+
+**Upgrading from an earlier 0.1.0 build:** Keep a separate [backup](#backups-and-privacy) and a copy of your settings before opening the profile in this build. A writable open migrates an existing v4 database to v5 after a safety copy and a full integrity check of that copy. On the first launch this happens before the reader appears, and it can take a while for large databases or when the disk is busy. Keep the profile files in place while the process runs. Read-only mode does not migrate. To return to the older build, use a separate profile with pre-migration data, not the v5 database.
 
 ## Quick start
 
@@ -43,7 +45,7 @@ perch --profile demo export subscriptions.opml
 
 ## Daily reading
 
-**Select without reading.** Use `j` and `k` to move. `Enter` opens the reader; `o` asks a browser to open the original. The latter marks read only if the launch request succeeds. Press `Esc` to return. In the reader, use `Space` to page down, `/` to find text, `n` / `N` to repeat, `l` for links and `I` to request an image. Press `s` in the viewer to save to a new path with the correct extension. Press `y` in the image viewer to copy the image URL, not the bitmap. `auto` uses portable half-blocks rather than probing the terminal. Select `reader.images.protocol = "sixel"` only in a terminal known to support it. Remote images may disclose your IP address to their hosts.
+**Move and open.** Use `j` and `k` to move. Pause on a headline for **3 seconds** to mark it read, or [change this default](#automatic-read-marking). `Enter` opens the reader and marks the article read immediately. `o` marks it read only if the browser launch request succeeds. Press `Esc` to return. In the reader, use `Space` to page down, `/` to find text, `n` / `N` to repeat, `l` for links and `I` to request an image. Press `s` in the viewer to save to a new path with the correct extension. Press `y` in the image viewer to copy the image URL, not the bitmap. `auto` uses portable half-blocks rather than probing the terminal. Select `reader.images.protocol = "sixel"` only in a terminal known to support it. Remote images may disclose your IP address to their hosts.
 
 **Triage and select.** Use `m` to toggle read, `*` to star, `b` to save for later and `x` to hide. These are independent states. `Space` in the list toggles an article, `v` starts a range, `Ctrl+A` selects the list and `ar` marks the list read. List actions use the membership and order from when the list was built. New arrivals and later sort changes do not expand that set until you rebuild it with `R`. `af` and `aA` are broader feed and global operations. Use `u` / `Ctrl+R` to undo or redo reversible state changes. External effects such as a launched browser cannot be undone. `R` rebuilds the list.
 
@@ -72,6 +74,34 @@ Replace sample IDs with IDs from your profile. For scripting, `perch --format js
 A change from `manual` to a regular interval computes a new due time from the latest fetch facts, including server backoff and freshness. For a verified permanent redirect of an unauthenticated feed, inspect the proposed URL before running `perch feed apply-move ID`. Same-origin automatic moves are opt-in with `auto_move=true`; temporary redirects and authenticated feeds do not change the subscription address automatically.
 
 `article batch read 10 11 --dry-run` previews target changes. If a batch exceeds the Undo budget, Perch will not apply it without explicit consent. For an intentional non-reversible CLI run, add `--without-undo --yes` to `article batch`; do not combine it with `--dry-run`. Delete suppresses reimport; `--forget` removes that protection. These operations require `--yes`. Do not use them as substitutes for hiding a story.
+
+## Automatic read marking
+
+**Enabled by default, even on existing profiles.** In the article list, move to an unread story with the keyboard or scroll wheel, or click its row. Keep the same story selected for 3 seconds and Perch marks just that story read. You do not have to press another key. Moving from A to B and back to A starts a fresh wait for A. Moving the pointer without selecting a row does nothing.
+
+- **The row stays put.** The unread indicator and counts change, but the next story is not selected. Press `R` to rebuild the list. A story marked read this way can still have an unconfirmed update. Stars, tags and Read Later are unchanged. Normal [retention rules](#backups-and-privacy) apply.
+- **To put it back, press `m`.** Automatic marking does not add an Undo entry. `u` and `Ctrl+R` still address reversible actions, not time spent on a headline. If you mark the story unread or Undo makes it unread, it stays unread while you remain on it. Once the unread indicator has updated, move to another story and back to start a new wait. Automatic marking does not erase an earlier manual override, so explicitly reapplying rules can restore that unread state.
+- **Only a deliberate selection counts.** Starting Perch, restoring your position, switching feeds or showing a new result list does not start a timer. To time the initial row, click it or move away and back. You can hide the preview. Switching focus to the preview or feed tree, selecting multiple rows, typing a search or command, or opening help, settings or a dialog cancels the wait. Select a row again when you return. There is no automatic marking in read-only, recovery or protected mode.
+- **Terminal focus matters.** Perch cancels the wait when the terminal reports losing focus. Some terminals and remote sessions do not forward these events. After a reported focus loss or a detected interruption such as a long stall, select the story again. If you need to leave articles selected while switching windows, turn the feature off in sessions that do not report focus.
+
+To wait 5 seconds instead, edit `config.toml` for the current profile. If `[ui.articles]` already exists, change its fields rather than adding another table:
+
+```toml
+[ui.articles]
+auto_mark_read = true
+auto_mark_read_delay = "5s"
+```
+
+Use a whole number with a unit, from `"100ms"` through `"10m"` inclusive. For example, use `"500ms"`, `"1s"`, `"3s"` (the default), `"10s"` or `"1m"`. To restore the old list behavior, use this instead:
+
+```toml
+[ui.articles]
+auto_mark_read = false
+```
+
+A delay of `"0ms"` is invalid, even with automatic marking off. Disabling it does not disable `Enter`, browser actions or rules. You can also press `,` for Settings, then `e`, enter `ui.articles.auto_mark_read_delay="5s"` or `ui.articles.auto_mark_read=false`, press `Enter` and confirm with `y`.
+
+After a valid [configuration reload](#configuration), turning the feature off cancels a pending wait. Enabling it or changing the delay starts a full new wait for an eligible selection, never an instant mark based on old time. A rejected edit keeps the last valid settings. Reloading unrelated preferences does not restart the timer.
 
 ## Searching
 

@@ -76,7 +76,7 @@ impl Profile {
     fn config(&self, width: usize) {
         let path = self.root.path().join("config/config.toml");
         fs::write(path, format!(
-            "[general]\nremember_ui=false\n[backup]\ndaily=false\n[refresh]\nstartup=false\ninterval='manual'\n[network]\ntimeout='45s'\n[network.proxy]\nmode='off'\n[notifications]\nenabled=false\n[ui.layout]\nsidebar_width='{width}%'\n"
+            "[general]\nremember_ui=false\n[backup]\ndaily=false\n[refresh]\nstartup=false\ninterval='manual'\n[network]\ntimeout='45s'\n[network.proxy]\nmode='off'\n[notifications]\nenabled=false\n[ui.layout]\nsidebar_width='{width}%'\n[ui.articles]\nauto_mark_read=false\n"
         )).unwrap();
     }
     fn effective_width(&self) -> String {

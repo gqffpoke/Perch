@@ -18,6 +18,12 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "tui_ipc_flow/dwell.rs"]
+mod dwell;
+
+#[path = "support/resources.rs"]
+mod process_resources;
+
 // The screenshot can exercise the exact packed binary instead of the
 // equivalent source rebuilt as part of Cargo's test graph.
 const BIN: &str = match option_env!("PERCH_NATIVE_FIXTURE_BINARY") {
@@ -31,6 +37,7 @@ const POLL: Duration = Duration::from_millis(20);
 
 struct Profile {
     root: TempDir,
+    binary: PathBuf,
     benchmark_data: Option<PathBuf>,
     newest: String,
     older: String,
@@ -38,6 +45,20 @@ struct Profile {
 
 impl Profile {
     fn fixture() -> Self {
+        Self::with_config(Some(
+            "[general]\noffline = true\n[ui.datetime]\ntimezone = \"UTC\"\n",
+        ))
+    }
+
+    // Fixtures testing independent mutations need a stable unread baseline
+    // even on a heavily loaded machine. The dwell suite uses the real defaults.
+    fn fixed_unread() -> Self {
+        Self::with_config(Some(
+            "[general]\noffline=true\n[ui.datetime]\ntimezone='UTC'\n[ui.articles]\nauto_mark_read=false\n",
+        ))
+    }
+
+    fn with_config(settings: Option<&str>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
         let config = root.path().join("config");
@@ -46,11 +67,9 @@ impl Profile {
         fs::create_dir(root.path().join("client")).unwrap();
         // No private credentials, desktop integrations, live subscriptions or
         // default profile files. All sample feeds are also paused individually.
-        fs::write(
-            config.join("config.toml"),
-            "[general]\noffline = true\n[ui.datetime]\ntimezone = \"UTC\"\n",
-        )
-        .unwrap();
+        if let Some(settings) = settings {
+            fs::write(config.join("config.toml"), settings).unwrap();
+        }
         let store = Store::open(data.join("perch.db")).unwrap();
         let feeds = ["Field Notes", "Rust Journal", "Book Club", "Weekend Lab"]
             .iter()
@@ -112,6 +131,7 @@ impl Profile {
         store.change(&[ids[3]], &Change::Later(true), 0).unwrap();
         Self {
             root,
+            binary: PathBuf::from(BIN),
             benchmark_data: None,
             newest: ids[0].to_string(),
             older: ids[1].to_string(),
@@ -153,7 +173,7 @@ impl Profile {
     }
 
     fn cli(&self, args: &[&str], code: i32) -> Output {
-        let out = Command::new(BIN)
+        let out = Command::new(&self.binary)
             .env_clear()
             .envs(self.env())
             .current_dir(self.root.path().join("client"))
@@ -241,7 +261,7 @@ struct Reader {
 
 impl Reader {
     fn start(profile: &Profile, args: &[&str]) -> Self {
-        Self::start_binary(profile, BIN.as_ref(), args)
+        Self::start_binary(profile, &profile.binary, args)
     }
 
     fn start_binary(profile: &Profile, binary: &Path, args: &[&str]) -> Self {
@@ -486,7 +506,7 @@ fn real_reader_forwards_cli_changes_and_restores_terminal() {
 
 #[test]
 fn visible_row_edits_survive_resize_and_filter_without_losing_selection() {
-    let profile = Profile::fixture();
+    let profile = Profile::fixed_unread();
     let mut reader = Reader::start(&profile, &[]);
     reader.expect("Light on the river");
     reader.send("j");
@@ -527,7 +547,7 @@ fn visible_row_edits_survive_resize_and_filter_without_losing_selection() {
 
 #[test]
 fn bulk_shortcuts_distinguish_frozen_age_list_feed_and_global_scopes() {
-    let profile = Profile::fixture();
+    let profile = Profile::fixed_unread();
     let mut reader = Reader::start(&profile, &[]);
     reader.expect_rank(1, 8);
     reader.send("j");
@@ -561,7 +581,7 @@ fn frozen_unseen_pages_exclude_new_arrivals_from_bulk_until_rebuilt() {
     let local = format!("http://{}/feed", socket.local_addr().unwrap());
     fs::write(
         profile.root.path().join("config/config.toml"),
-        "[general]\noffline=false\nremember_ui=false\n[refresh]\nstartup=false\n[network.proxy]\nmode='off'\n",
+        "[general]\noffline=false\nremember_ui=false\n[refresh]\nstartup=false\n[network.proxy]\nmode='off'\n[ui.articles]\nauto_mark_read=false\n",
     )
     .unwrap();
 
@@ -1136,7 +1156,7 @@ fn release_mutable_interaction_cost_on_large_fixture() {
     profile.benchmark_data = Some(data.to_path_buf());
     fs::write(
         profile.root.path().join("config/config.toml"),
-        "[general]\noffline=true\nremember_ui=false\n[storage]\nretention='unlimited'\n",
+        "[general]\noffline=true\nremember_ui=false\n[storage]\nretention='unlimited'\n[ui.articles]\nauto_mark_read=false\n",
     )
     .unwrap();
     let mut reader = Reader::start_binary(&profile, &binary, &[]);
@@ -1306,7 +1326,7 @@ fn release_snapshot_and_preview_distribution() {
     profile.benchmark_data = Some(data.to_path_buf());
     fs::write(
         profile.root.path().join("config/config.toml"),
-        "[general]\noffline=true\nremember_ui=false\n[storage]\nretention='unlimited'\n[logging]\nlevel='debug'\njson=true\n",
+        "[general]\noffline=true\nremember_ui=false\n[storage]\nretention='unlimited'\n[logging]\nlevel='debug'\njson=true\n[ui.articles]\nauto_mark_read=false\n",
     ).unwrap();
     let mut reader = Reader::start_binary(&profile, &binary, &[]);
     reader.expect_rank(1, unread);
@@ -1688,8 +1708,9 @@ fn benchmark_cli(binary: &Path, profile: &Profile, args: &[&str]) -> Value {
     serde_json::from_slice(&result.stdout).unwrap()
 }
 
-fn accept_complete_benchmark_request(listener: &TcpListener) -> std::net::TcpStream {
+fn accept_complete_loopback_request(listener: &TcpListener, path: &str) -> std::net::TcpStream {
     let start = Instant::now();
+    let request = format!("GET {path} HTTP/1.1\r\n");
     listener.set_nonblocking(true).unwrap();
     while start.elapsed() < TIMEOUT {
         match listener.accept() {
@@ -1708,7 +1729,7 @@ fn accept_complete_benchmark_request(listener: &TcpListener) -> std::net::TcpStr
                     }
                     bytes.extend_from_slice(&part[..n]);
                 }
-                if bytes.starts_with(b"GET /phase4-held-refresh HTTP/1.1\r\n")
+                if bytes.starts_with(request.as_bytes())
                     && bytes.windows(4).any(|window| window == b"\r\n\r\n")
                 {
                     return stream;
@@ -1811,7 +1832,7 @@ fn release_feed_switches_during_held_http_refresh() {
         .as_u64()
         .expect("refresh accepted")
         .to_string();
-    let mut stream = accept_complete_benchmark_request(&listener);
+    let mut stream = accept_complete_loopback_request(&listener, "/phase4-held-refresh");
     let held = Instant::now();
     stream.set_nonblocking(true).unwrap();
     assert_eq!(

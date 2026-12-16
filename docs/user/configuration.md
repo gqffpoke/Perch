@@ -62,6 +62,8 @@ A null default means the setting is absent, not a literal TOML `null`.
 | `storage.max_entries` | `null` | Optional per-source cap, subject to protection rules. |
 | `storage.retention` | `"90d"` | Time since read; unlimited disables age-based expiration. |
 | `storage.unread_on_update` | `false` | Mark changed articles unread. |
+| `ui.articles.auto_mark_read` | `true` | Mark an unread article as read after the cursor stays on it. Set false to disable this timer. |
+| `ui.articles.auto_mark_read_delay` | `"3s"` | Delay from 100ms through 10m inclusive. Use a whole number with ms, s, or m, even when the timer is disabled. |
 | `ui.articles.density` | `"compact"` | compact, comfortable, or expanded. |
 | `ui.articles.order` | `"desc"` | asc or desc. |
 | `ui.articles.sort` | `"fetched"` | Default sort field. |

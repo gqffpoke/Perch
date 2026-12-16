@@ -73,7 +73,9 @@ impl<F: FnOnce()> Worker<F> {
     pub fn send(&mut self, job: Job) -> io::Result<()> {
         self.reused_page = matches!(job.req, Request::List { reuse: true, .. });
         self.cancellation = match &job.req {
-            Request::List { cancel, .. } | Request::Bulk { cancel, .. } => Some(cancel.clone()),
+            Request::List { cancel, .. }
+            | Request::Bulk { cancel, .. }
+            | Request::AutoMarkRead { cancel, .. } => Some(cancel.clone()),
             _ => None,
         };
         self.request

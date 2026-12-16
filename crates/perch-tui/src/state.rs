@@ -222,6 +222,7 @@ impl Seek {
 
 /// App-level selection is independent of the visible page.
 pub(super) struct Ui {
+    pub dwell: dwell::Dwell,
     pub options: Options,
     pub key_tables: keys::Tables,
     pub view: View,
@@ -348,6 +349,7 @@ impl Ui {
                 ..Default::default()
             });
         let mut ui = Self {
+            dwell: Default::default(),
             key_tables: keys::Tables::new(&options),
             options,
             view,
@@ -785,6 +787,7 @@ impl Ui {
             return;
         }
         if !reuse {
+            self.dwell.cancel();
             self.pending_feed_switch = None;
             self.stop_prefix(false);
             self.list_invalidated = true;
@@ -1159,6 +1162,7 @@ impl Ui {
         }
     }
     pub fn tick(&mut self, now: Instant) {
+        self.reconcile_dwell();
         if self
             .note
             .as_ref()
@@ -1230,6 +1234,7 @@ impl Ui {
     }
 
     fn scrub_private_view(&mut self) {
+        self.dwell.clear_private_state();
         self.stop_prefix(false);
         self.cancel_list();
         self.cancel_bulk();
@@ -1282,6 +1287,12 @@ impl Ui {
     }
 
     pub fn accept(&mut self, done: Done) {
+        self.accept_reply(done);
+        self.finish_dwell_move();
+        self.reconcile_dwell();
+    }
+
+    fn accept_reply(&mut self, done: Done) {
         let job = done.job;
         self.busy = None;
         if let Some(epoch) = self.awaiting_privacy_epoch {
@@ -1298,6 +1309,9 @@ impl Ui {
                 self.replacing_list = false;
             }
             Request::Article(_) if job.serial != self.preview_serial => return,
+            Request::AutoMarkRead { id, cancel, .. } => {
+                self.finish_dwell_request(*id, cancel, &done.result);
+            }
             Request::Bulk { cancel, phase, .. } => {
                 if self
                     .bulk_cancel
@@ -1350,6 +1364,7 @@ impl Ui {
             && (matches!(
                 response,
                 Response::List(_)
+                    | Response::AutoRead(_)
                     | Response::Article(_)
                     | Response::Image(_)
                     | Response::BulkPreview { .. }
@@ -1371,6 +1386,16 @@ impl Ui {
             && !matches!(response, Response::Panel { .. })
         {
             self.reflect(name, ids, value);
+            // A subsequent quick return to a manually unread article needs its
+            // authoritative epoch; never infer it from an optimistic UI delta.
+            if name == "unread"
+                && self.page.snapshot.is_some()
+                && !self.quit
+                && !self.fetching_list
+                && !self.list_invalidated
+            {
+                self.refresh_visible_rows(Some(ids));
+            }
         }
         match response {
             Response::BulkPreview {
@@ -1654,6 +1679,7 @@ impl Ui {
                         != Some("asc");
                 }
                 self.view.reload(&self.options, &opts);
+                self.dwell.reload(&self.options, &opts, Instant::now());
                 if self.options.keymap != opts.keymap {
                     self.key_tables = keys::Tables::new(&opts);
                 }
@@ -1696,6 +1722,22 @@ impl Ui {
                 self.toast("Settings reloaded", false);
                 self.redraw = true;
             }
+            Response::AutoRead(page) => {
+                if self.query_serial == job.serial && !self.quit && !self.list_invalidated {
+                    self.changed = true;
+                    if let Some(page) = page
+                        && page.snapshot.is_some()
+                        && page.snapshot == self.page.snapshot
+                    {
+                        if let Some(article) = self.detail.value.as_mut()
+                            && let Some(row) = page.rows.iter().find(|row| row.id == article.row.id)
+                        {
+                            article.row.clone_from(row);
+                        }
+                        self.merge(page);
+                    }
+                }
+            }
             Response::Changed
                 if poll
                     || matches!(
@@ -1715,20 +1757,7 @@ impl Ui {
                 if self.page.rows.is_empty() && self.page.snapshot.is_none() {
                     self.rebuild();
                 } else {
-                    let ids = self.page.rows.iter().map(|r| r.id).collect();
-                    self.queue(Job {
-                        req: Request::Action {
-                            name: "refresh_rows".into(),
-                            ids,
-                            feed: self.source.feed,
-                            value: self
-                                .page
-                                .snapshot
-                                .map_or_else(String::new, |token| token.to_string()),
-                        },
-                        serial: self.query_serial,
-                        ..Default::default()
-                    });
+                    self.refresh_visible_rows(None);
                 }
             }
             Response::Changed => self.toast("Saved", false),
@@ -1746,6 +1775,27 @@ impl Ui {
                 self.toast("Inline images are disabled in this build", true);
             }
         }
+    }
+    fn refresh_visible_rows(&mut self, changed: Option<&[i64]>) {
+        // Sparse refreshes are safe only on a frozen snapshot: on live lists
+        // merge treats a missing slot as deletion. Poll/bulk always fetch all.
+        let ids = match (self.page.snapshot, changed) {
+            (Some(_), Some(ids)) => ids.to_vec(),
+            _ => self.page.rows.iter().map(|r| r.id).collect(),
+        };
+        self.queue(Job {
+            req: Request::Action {
+                name: "refresh_rows".into(),
+                ids,
+                feed: self.source.feed,
+                value: self
+                    .page
+                    .snapshot
+                    .map_or_else(String::new, |token| token.to_string()),
+            },
+            serial: self.query_serial,
+            ..Default::default()
+        });
     }
     fn merge(&mut self, p: Page) {
         let before = self.current().map(|r| (r.id, r.updated));

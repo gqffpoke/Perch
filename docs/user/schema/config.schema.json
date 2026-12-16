@@ -4,6 +4,16 @@
       "additionalProperties": false,
       "description": "Article listing options.",
       "properties": {
+        "auto_mark_read": {
+          "default": true,
+          "description": "Mark an unread article as read after the cursor stays on it. Set false to disable this timer.",
+          "type": "boolean"
+        },
+        "auto_mark_read_delay": {
+          "default": "3s",
+          "description": "Delay from 100ms through 10m inclusive. Use a whole number with ms, s, or m, even when the timer is disabled.",
+          "type": "string"
+        },
         "density": {
           "default": "compact",
           "description": "compact, comfortable, or expanded.",
@@ -664,6 +674,8 @@
         "articles": {
           "$ref": "#/$defs/Articles",
           "default": {
+            "auto_mark_read": true,
+            "auto_mark_read_delay": "3s",
             "density": "compact",
             "order": "desc",
             "sort": "fetched"
@@ -895,6 +907,8 @@
       "$ref": "#/$defs/Ui",
       "default": {
         "articles": {
+          "auto_mark_read": true,
+          "auto_mark_read_delay": "3s",
           "density": "compact",
           "order": "desc",
           "sort": "fetched"

@@ -1,5 +1,26 @@
+# Rust / Cargo
 /target/
+
+# Release artifacts
 /local-release/
+
+# Code coverage and profiling
 /coverage/
+/coverage.lcov
+/coverage.json
 *.profraw
 *.profdata
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Perch local database
+perch.db
+perch.db-wal
+perch.db-shm
+perch.db-journal

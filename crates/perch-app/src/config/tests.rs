@@ -32,6 +32,191 @@ fn parse_units_exactly() {
 }
 
 #[test]
+fn auto_mark_read_defaults_match_legacy_profiles_schema_and_generated_toml() {
+    let dir = tempdir().unwrap();
+    let p = dir.path();
+    let articles = ConfigSet::load(p).unwrap().config.ui.articles;
+    assert!(articles.auto_mark_read);
+    assert_eq!(articles.auto_mark_read_delay, "3s");
+    assert_eq!(articles.auto_mark_read_delay(), Duration::from_secs(3));
+    assert!(!p.join("config.toml").exists());
+
+    let schema = schema();
+    let fields = &schema["$defs"]["Articles"]["properties"];
+    assert_eq!(fields["auto_mark_read"]["type"], "boolean");
+    assert_eq!(fields["auto_mark_read"]["default"], true);
+    assert_eq!(fields["auto_mark_read_delay"]["type"], "string");
+    assert_eq!(fields["auto_mark_read_delay"]["default"], "3s");
+    let full: toml::Table = toml::from_str(&defaults().unwrap()).unwrap();
+    assert_eq!(
+        full["ui"]["articles"]["auto_mark_read"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        full["ui"]["articles"]["auto_mark_read_delay"].as_str(),
+        Some("3s")
+    );
+
+    // Profiles from before the feature have neither key, including full configs.
+    fs::write(
+        p.join("config.toml"),
+        "[ui.articles]\ndensity='comfortable'",
+    )
+    .unwrap();
+    let config = ConfigSet::load(p).unwrap().config;
+    assert!(config.ui.articles.auto_mark_read);
+    assert_eq!(
+        config.ui.articles.auto_mark_read_delay(),
+        Duration::from_secs(3)
+    );
+    assert!(!config.diff().unwrap().contains("auto_mark_read"));
+}
+
+#[test]
+fn auto_mark_read_checks_the_duration_even_when_disabled() {
+    let dir = tempdir().unwrap();
+    let p = dir.path();
+    let file = p.join("config.toml");
+    for (literal, milliseconds) in [
+        ("100ms", 100),
+        ("500ms", 500),
+        ("1s", 1_000),
+        ("10s", 10_000),
+        ("1m", 60_000),
+        ("600000ms", 600_000),
+        ("10m", 600_000),
+    ] {
+        fs::write(
+            &file,
+            format!("[ui.articles]\nauto_mark_read_delay='{literal}'"),
+        )
+        .unwrap();
+        let a = ConfigSet::load(p).unwrap().config.ui.articles;
+        assert_eq!(
+            a.auto_mark_read_delay(),
+            Duration::from_millis(milliseconds)
+        );
+    }
+    for literal in [
+        "",
+        "0ms",
+        "99ms",
+        "600001ms",
+        "11m",
+        "-1s",
+        "1.5s",
+        "3",
+        "1sec",
+        "manual",
+        "18446744073709551615w",
+        "9223372036854775808ms",
+    ] {
+        let draft =
+            format!("[ui.articles]\nauto_mark_read=false\nauto_mark_read_delay='{literal}'");
+        fs::write(&file, &draft).unwrap();
+        let error = ConfigSet::load(p).unwrap_err().to_string();
+        assert!(
+            error.contains("ui.articles.auto_mark_read_delay"),
+            "{error}"
+        );
+        // Direct deserialization bypasses the profile's semantic validation.
+        let unchecked: Config = toml::from_str(&draft).unwrap();
+        assert_eq!(
+            unchecked.ui.articles.auto_mark_read_delay(),
+            Duration::from_secs(3)
+        );
+    }
+    for invalid in ["auto_mark_read_delay=3000", "auto_mark_read='false'"] {
+        fs::write(&file, format!("[ui.articles]\n{invalid}")).unwrap();
+        let error = ConfigSet::load(p).unwrap_err().to_string();
+        assert!(error.contains("config.toml:2:"), "{error}");
+    }
+}
+
+#[test]
+fn auto_mark_read_profile_inheritance_edit_and_hot_reload_are_atomic() {
+    let dir = tempdir().unwrap();
+    let profile = Paths::resolve(&Options {
+        config_dir: Some(dir.path().join("config")),
+        data_dir: Some(dir.path().join("data")),
+        profile: Some("work".into()),
+        ..Options::default()
+    })
+    .unwrap();
+    let p = &profile.config;
+    fs::create_dir_all(p).unwrap();
+    let base = p.join("base.toml");
+    let local = p.join("config.toml");
+    fs::write(
+        &base,
+        "[ui.articles]\nauto_mark_read=true\nauto_mark_read_delay='500ms'",
+    )
+    .unwrap();
+    let original = "extends='base.toml'\n[ui.articles]\nauto_mark_read=false\n";
+    fs::write(&local, original).unwrap();
+    let mut live = LiveConfig::open(p);
+    let set = live.current();
+    assert!(!set.config.ui.articles.auto_mark_read);
+    assert_eq!(
+        set.config.ui.articles.auto_mark_read_delay(),
+        Duration::from_millis(500)
+    );
+    assert_eq!(
+        set.source_of("ui.articles.auto_mark_read"),
+        local.to_string_lossy()
+    );
+    assert_eq!(
+        set.source_of("ui.articles.auto_mark_read_delay"),
+        base.to_string_lossy()
+    );
+    let diff = set.config.diff().unwrap();
+    assert!(
+        diff.contains("auto_mark_read = false")
+            && diff.contains("auto_mark_read_delay = \"500ms\"")
+    );
+    assert!(
+        ConfigSet::load(&dir.path().join("config"))
+            .unwrap()
+            .config
+            .ui
+            .articles
+            .auto_mark_read
+    );
+
+    let initial = live.generation();
+    let at = live.checked_at;
+    let tick = |live: &mut LiveConfig, ms| live.poll_at(at + Duration::from_millis(ms));
+    // Reject invalid edits before writing, and retain the last good pair when an
+    // external editor publishes an invalid configuration.
+    let invalid = "[ui.articles]\nauto_mark_read=true\nauto_mark_read_delay='0ms'";
+    assert!(Edit::open(p, "config.toml").unwrap().save(invalid).is_err());
+    assert_eq!(fs::read_to_string(&local).unwrap(), original);
+    fs::write(&local, invalid).unwrap();
+    assert!(!tick(&mut live, 100).unwrap());
+    assert!(tick(&mut live, 400).is_err());
+    assert_eq!(live.generation(), initial);
+    assert!(!live.current().config.ui.articles.auto_mark_read);
+    assert_eq!(
+        live.current().config.ui.articles.auto_mark_read_delay(),
+        Duration::from_millis(500)
+    );
+
+    Edit::open(p, "config.toml")
+        .unwrap()
+        .save("[ui.articles]\nauto_mark_read=true\nauto_mark_read_delay='10s'")
+        .unwrap();
+    assert!(!tick(&mut live, 500).unwrap());
+    assert!(tick(&mut live, 800).unwrap());
+    assert_eq!(live.generation(), initial + 1);
+    assert!(live.error().is_none());
+    assert!(live.current().config.ui.articles.auto_mark_read);
+    assert_eq!(
+        live.current().config.ui.articles.auto_mark_read_delay(),
+        Duration::from_secs(10)
+    );
+}
+
+#[test]
 fn init_validate_schema_and_diff() {
     let dir = tempdir().unwrap();
     let p = dir.path();

@@ -22,6 +22,7 @@
 | ui.theme、ui.icons | TUI render::Look、組込・カスタムテーマ、アイコンの種類 | オプション世代と同時に反映。配色や幅は端末差あり |
 | ui.layout.mode、sidebar_width、preview_width | TUI View のレイアウトとペイン幅 | 比率／固定列。幅変更とリサイズの自動試験 |
 | ui.articles.density、sort、order | 行密度、初期一覧の並び順 | 新規一覧と現在の安定スナップショットのどちらに適用されるか区別する |
+| ui.articles.auto_mark_read、auto_mark_read_delay | TUIの選択期限とWriterの設定世代。真偽値と期間文字列。既定・境界・無効時の検証は[設定仕様](../design/configuration.md) | 未指定の旧設定、継承、無効化・再有効化・時間変更、別設定の変更、不正候補の拒否を区別。TUIとIPCで有効値を照合する |
 | ui.sidebar.hide_empty | アダプタの未読集計と TUI のフィード表示 | ピン留めを含む。集計完了までの暫定表示は別 |
 | ui.datetime.timezone、article_list、article_detail | TUI 絶対日時、検索の日付境界、静音時間 | 有効なIANA名、日時フォーマット、日跨ぎのテスト。CLI JSONの機械表現と別 |
 | ui.mouse.enabled、scroll_lines、ui.status、ui.guide | マウス捕捉・スクロール量・各表示領域 | UI設定として接続。実端末のマウス／可変幅は別 |
@@ -50,6 +51,10 @@
 | themes/NAME.toml: inherits、palette、styles.*.fg／bg／bold／italic／underline | Lookのテーマ選択と意味別スタイル。意味名は描画で利用されるものを確認 |
 
 本表の出所ラベルには値を格納しない。入力した値の正規化やフィード側・CLI側の一時的な指定は、ファイル由来の有効値と同一ではない。
+
+## 自動既読の確認経路
+
+[設定テスト](../../crates/perch-app/src/config/tests.rs)の `auto_mark_read_` 系で、既定値・Schema・生成したTOML、無効時も含む期間検証、継承・編集・原子的な再読込を追う。生成Schemaの真偽値・文字列と既定値は入出力型の契約で、期間の100ms〜10分の上下限はアプリの読み込み時に判定する。[実TUIと別CLI](../../crates/perch/tests/tui_ipc_flow/dwell.rs)では `config validate`、`config show` の `--defaults`／`--effective`／`--diff` と設定画面での保存を、実際の既読動作に対応させる。
 
 ## 第3次作業: フィード別の有効値と出所
 

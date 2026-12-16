@@ -1,6 +1,6 @@
 """Build the isolated metadata-only subscription benchmark corpus.
 
-Requires a generated, quiescent v4 million-row profile with PERCH-SYNTHETIC.
+Requires a generated, quiescent v4 or v5 million-row profile with PERCH-SYNTHETIC.
 Only a new scratch output directory is modified; never use a real profile.
 Usage: python scripts/browse_fixture.py <source directory> <new output directory>
        python scripts/browse_fixture.py --active-refresh <curated source> <new output>
@@ -58,8 +58,8 @@ def build(source: Path, destination: Path) -> list[tuple[str, int]]:
         conn.execute("PRAGMA foreign_keys=ON")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         articles = conn.execute("SELECT count(*) FROM articles").fetchone()[0]
-        if version != 4 or articles != 1_000_000:
-            raise ValueError("Expected schema v4 and exactly one million synthetic articles")
+        if version not in (4, 5) or articles != 1_000_000:
+            raise ValueError("Expected schema v4/v5 and exactly one million synthetic articles")
         conn.executescript("BEGIN IMMEDIATE;\n" + BASE)
         parent = conn.execute(
             "INSERT INTO folders(name,norm) VALUES('Bench Folder','bench folder')"

@@ -22,6 +22,9 @@ interval = "15m"
 mode = "horizontal"
 sidebar_width = "20%"
 preview_width = "40%"
+[ui.articles]
+auto_mark_read = true
+auto_mark_read_delay = "3s"
 [ui.datetime]
 timezone = "local"
 article_list = "%Y-%m-%d %H:%M"
@@ -53,4 +56,8 @@ actions = [{type="add_tag", tag="release"}, {type="add_score", value=100}]
 
 単位はms/s/m/h/d/wとB/KiB/MiB/GiB。manual、unlimitedは対応する項目のみ。timezoneはlocal、UTC、IANA名。日付境界と静音時間も同じ設定を参照。
 
-serde・tomlで型付き検証、toml_editでコメントを保持。ファイル監視は300ms集約して変更群全体を検証後に切替。未知キーと位置・候補を表示。失敗時は以前の正常値を維持、初回は復旧モードで自動取得・削除・通知等を停止。外部変更競合を検出しリンク先を尊重した安全な置換。スキーマ移行は明示操作。JSON Schema、既定例、リファレンスは型定義から生成する。実際の反映と検証範囲は[設定経路の監査](../testing/configuration-audit.md)を参照。
+`[ui.articles]` の `auto_mark_read` は真偽値、`auto_mark_read_delay` は整数と単位を連結した期間文字列。既定は `true` と `"3s"`。設定なし・従来の設定・明示継承の各場合に未指定の葉だけを補う。`"100ms"`～`"10m"`（100～600,000 ms、両端を含む）を許可し、`"500ms"`、`"1s"`、`"1m"` などを使える。0は即時既読でも無効でもない。`"0ms"`、負数、範囲超過、オーバーフロー、不正単位、小数、空文字、単位なし、TOMLの整数は拒否。無効時も期間を検証する。明示的な無効化には `auto_mark_read = false` を使う。
+
+反映時は有効フラグと正規化した待ち時間の変更だけを自動既読の設定変更として扱う。無効化なら保留中の要求を取り消す。有効化・時間変更では適格な選択に新しい待ち時間を最初から適用し、以前の時間は持ち越さない。無関係な設定の反映や不正候補の拒否だけでは計り直さない。手動未読による抑制は設定変更で解除しない。[選択の成立条件](../ui/screens.md)も参照。
+
+serde・tomlで型付き検証、toml_editでコメントを保持。ファイル監視は300ms集約して変更群全体を検証後に切替。未知キーと位置・候補を表示。失敗時は以前の正常値を維持、初回は復旧モードで自動取得・削除・通知等を停止。外部変更競合を検出しリンク先を尊重した安全な置換。設定ファイル自体のスキーマ移行は明示操作。[SQLiteの移行](storage.md#v4からv5への移行と復旧)はこれとは別。JSON Schema、既定例、リファレンスは型定義から生成する。実際の反映と検証範囲は[設定経路の監査](../testing/configuration-audit.md)を参照。

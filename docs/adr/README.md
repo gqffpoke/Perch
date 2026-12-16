@@ -23,3 +23,5 @@
 - [ADR 003 — 設定のステージングと原子的な反映](003-transactional-config-reload.md)
 
 - [ADR 004 — 同一読取時点での一覧の先行表示](004-progressive-browse.md)
+
+- [ADR 005 — 記事一覧のカーソル滞在と条件付き既読](005-cursor-dwell.md)

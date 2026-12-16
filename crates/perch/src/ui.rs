@@ -61,6 +61,7 @@ pub fn run(engine: Arc<Engine>) -> Result<()> {
 
 fn ui_options(engine: &Engine) -> Options {
     let (active, privacy_epoch, privacy_held, recovery) = engine.ui_configuration();
+    let (auto_mark_read_epoch, auto_mark_read_delay) = engine.auto_mark_read_policy();
     let theme = active
         .themes
         .get(&active.config.ui.theme)
@@ -69,6 +70,8 @@ fn ui_options(engine: &Engine) -> Options {
     Options {
         privacy_held,
         privacy_epoch,
+        auto_mark_read_epoch,
+        auto_mark_read_delay,
         read_only: engine.read_only || engine.storage_recovery().is_some(),
         config: serde_json::to_value(&active.config).unwrap_or_default(),
         keymap: serde_json::to_value(&active.keymap).unwrap_or_default(),
@@ -205,7 +208,7 @@ impl Backend {
         {
             return Ok(self.privacy_options());
         }
-        if !matches!(request, Request::Poll) {
+        if !matches!(request, Request::Poll | Request::AutoMarkRead { .. }) {
             self.engine.touched();
         }
         let response = match request {
@@ -288,6 +291,41 @@ impl Backend {
                 }
                 Ok(Response::Idle)
             }
+            Request::AutoMarkRead {
+                id,
+                read_epoch,
+                policy_epoch,
+                delay_ms,
+                cancel,
+            } => {
+                if let Some((before, after, delta)) =
+                    self.engine
+                        .auto_mark_read(id, read_epoch, policy_epoch, delay_ms, cancel)?
+                {
+                    // Apply only an exact, contiguous decrement. Ingest, external edits
+                    // or configuration races leave the existing refresh path in charge.
+                    let contiguous = after == before.wrapping_add(1);
+                    if contiguous {
+                        self.summaries.mark_read(before, after, &delta);
+                    }
+                    // A committed archived-only article contributes nothing
+                    // to global unread. Fetch the authoritative row and badges
+                    // together rather than guessing a decrement in the UI.
+                    let page = self.active_browse_token().and_then(|_| {
+                        self.refresh_rows(&[id])
+                            .ok()
+                            .filter(|page| page.rows.iter().any(|row| row.id == id))
+                    });
+                    if page.is_some() && contiguous && self.seen == before {
+                        self.seen = after;
+                    }
+                    // If the read-back failed, Poll still sees this version
+                    // as unseen and retries normal resident-row hydration.
+                    Ok(Response::AutoRead(page))
+                } else {
+                    Ok(Response::Idle)
+                }
+            }
             Request::Article(id) => self.engine.read(|db| {
                 let item = db.article(id)?;
                 let feed = db
@@ -363,7 +401,7 @@ impl Backend {
                 if sent.is_none() || sent != self.active_browse_token() {
                     return Ok(Response::Idle);
                 }
-                self.refresh_rows(&ids)
+                self.refresh_rows(&ids).map(Response::List)
             }
             Request::Action {
                 name,
@@ -438,8 +476,17 @@ impl Backend {
             .is_none_or(|cache| cache.generation != generation)
         {
             let count_settings = engine.settings();
-            let (feeds, total, folders) =
-                engine.read(|db| Ok((db.feeds()?, db.unread()?, db.folders()?)))?;
+            let known_total = self.summaries.total(generation);
+            let (feeds, total, folders) = engine.read(|db| {
+                let total = match known_total {
+                    Some(total) => total,
+                    None => db.unread()?,
+                };
+                Ok((db.feeds()?, total, db.folders()?))
+            })?;
+            if known_total.is_none() && generation == engine.version() {
+                self.summaries.record_total(generation, total);
+            }
             let fallback = storage::UnreadCounts::default();
             let measured = self.summaries.counts();
             let counts = measured.unwrap_or(&fallback);
@@ -524,7 +571,7 @@ impl Backend {
         Ok(sidebar)
     }
 
-    fn refresh_rows(&mut self, ids: &[i64]) -> Result<Response> {
+    fn refresh_rows(&mut self, ids: &[i64]) -> Result<Page> {
         let sidebar = self.load_sidebar()?;
         let cancel = AtomicBool::new(false);
         let mut rows = Vec::with_capacity(ids.len());
@@ -579,7 +626,7 @@ impl Backend {
             }
             Ok(())
         })?;
-        Ok(Response::List(Page {
+        Ok(Page {
             rows,
             sources: sidebar.sources,
             unread: sidebar.unread,
@@ -589,7 +636,7 @@ impl Backend {
             total: current.map(|v| v.view.total()),
             snapshot: self.active_browse_token(),
             building: self.browse.as_ref().is_some_and(Browse::building),
-        }))
+        })
     }
 
     fn action(
@@ -1051,8 +1098,15 @@ impl Backend {
                 }
                 table.insert(last, replacement);
                 edit.save(&doc.to_string())?;
-                let _ = engine.poll_config();
-                Ok(Response::Options(ui_options(engine)))
+                if engine.poll_config().unwrap_or_default() {
+                    Ok(Response::Options(ui_options(engine)))
+                } else {
+                    // The normal reload path activates a stable candidate.
+                    // Do not tell the terminal it is active before it is.
+                    Ok(Response::Message(
+                        "Settings saved. Perch will check for changes.".into(),
+                    ))
+                }
             }
             "rules" => panel(
                 "Rules",
@@ -1233,6 +1287,7 @@ fn row(item: &storage::Article, feed: String, matched: String) -> Row {
         fetched: item.fetched,
         published: item.entry.published,
         updated: item.updated,
+        read_epoch: item.read_epoch,
         read: item.read_at.is_some(),
         starred: item.starred,
         read_later: item.read_later,

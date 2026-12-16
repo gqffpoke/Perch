@@ -9,7 +9,11 @@ impl Ui {
     pub fn key(&mut self, event: KeyEvent) {
         self.key_with_timing(event, None);
     }
-    pub fn key_with_timing(&mut self, event: KeyEvent, mut decision: Option<&mut Instant>) {
+    pub fn key_with_timing(&mut self, event: KeyEvent, decision: Option<&mut Instant>) {
+        self.apply_key(event, decision);
+        self.reconcile_dwell();
+    }
+    fn apply_key(&mut self, event: KeyEvent, mut decision: Option<&mut Instant>) {
         self.dirty = true;
         let key = keys::key(event);
         macro_rules! decided {
@@ -413,6 +417,10 @@ impl Ui {
         self.panel = Some(p);
     }
     pub fn mouse(&mut self, e: MouseEvent) {
+        self.apply_mouse(e);
+        self.reconcile_dwell();
+    }
+    fn apply_mouse(&mut self, e: MouseEvent) {
         if !self.view.mouse
             || e.kind == MouseEventKind::Moved
             || self.confirm.is_some()
@@ -554,6 +562,9 @@ impl Ui {
                 self.anchor = Some(self.selection_start());
             }
             self.select_index(idx);
+            if e.kind == MouseEventKind::Down(MouseButton::Left) && e.modifiers.is_empty() {
+                self.select_for_dwell(at);
+            }
             if e.modifiers.contains(KeyModifiers::CONTROL) {
                 self.invoke("select");
             }

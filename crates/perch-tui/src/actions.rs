@@ -159,6 +159,7 @@ impl Ui {
             }
             return;
         }
+        self.dwell_action(&action);
         let req = action.request();
         let mut job = Job {
             req,
@@ -230,6 +231,7 @@ impl Ui {
         ));
     }
     pub fn open_reader(&mut self) {
+        self.dwell.cancel();
         self.pending_feed_switch = None;
         self.clear_deferred_browse();
         let Some(row) = self.current() else { return };
@@ -272,7 +274,9 @@ impl Ui {
             .offset
             .saturating_add(self.index)
             .saturating_add_signed(delta);
+        let before = self.current().map(|row| row.id);
         self.move_article_to(target, open);
+        self.dwell_move(before);
     }
     pub fn move_article_to(&mut self, target: usize, open: bool) {
         if self.page.rows.is_empty() {
@@ -378,7 +382,9 @@ impl Ui {
                 false,
             );
         } else if cmd == "last" && self.page.total.is_none() && self.page.rows.len() >= PAGE {
+            let before = self.current().map(|row| row.id);
             self.list(self.offset + PAGE, usize::MAX, true);
+            self.dwell_move(before);
         } else {
             self.article_move(amount, false);
         }
@@ -418,6 +424,7 @@ impl Ui {
                 .find(|(_, r)| seek.matches(r))
                 .map(|(i, _)| i)
         };
+        let before = self.current().map(|row| row.id);
         if let Some(index) = found {
             self.select_index(index);
             if seek.reader {
@@ -426,6 +433,7 @@ impl Ui {
         } else {
             self.seek_page(seek, self.offset, self.page.rows.len(), self.page.total);
         }
+        self.dwell_move(before);
     }
     pub fn move_unread_feed(&mut self, reverse: bool) {
         if self.replacing_list || self.page.unread_counts_pending {

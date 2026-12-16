@@ -298,9 +298,17 @@ fn export(
         files,
         include_history,
         Arc::new(AtomicBool::new(false)),
-        |_, _| {},
+        ExportObserver {
+            report: |_, _| {},
+            mark: None,
+        },
         || Ok(()),
     )
+}
+
+struct ExportObserver<F> {
+    report: F,
+    mark: Option<fn(&'static str)>,
 }
 
 fn export_observed<G>(
@@ -309,9 +317,15 @@ fn export_observed<G>(
     files: Option<&Files>,
     include_history: bool,
     cancel: Arc<AtomicBool>,
-    mut report: impl FnMut(usize, usize),
+    observer: ExportObserver<impl FnMut(usize, usize)>,
     permit: impl FnOnce() -> Result<G>,
 ) -> Result<()> {
+    let ExportObserver { mut report, mark } = observer;
+    let stage = |name| {
+        if let Some(mark) = mark {
+            mark(name);
+        }
+    };
     if cancel.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
     }
@@ -330,10 +344,12 @@ fn export_observed<G>(
         crate::order_keys::register(&dst)?;
         let stop = cancel.clone();
         dst.progress_handler(1000, Some(move || stop.load(Ordering::Acquire)))?;
+        stage("sqlite_safety_copy_begin");
         copy_observed(db, &mut dst, &cancel, |done, pages| {
             units = pages.saturating_add(1);
             report(done, units);
         })?;
+        stage("sqlite_safety_copy_complete");
         dst.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
         if let Some(files) = files {
             let tx = dst.transaction()?;
@@ -350,8 +366,12 @@ fn export_observed<G>(
                 INSERT INTO short_search(short_search) VALUES('optimize'); VACUUM;",
             )?;
             validate(&dst)?;
-        } else if dst.scalar::<String, _>("PRAGMA integrity_check", [])? != "ok" {
-            return Err(Error::Invalid("Safety copy failed integrity check"));
+        } else {
+            stage("sqlite_safety_integrity_begin");
+            if dst.scalar::<String, _>("PRAGMA integrity_check", [])? != "ok" {
+                return Err(Error::Invalid("Safety copy failed integrity check"));
+            }
+            stage("sqlite_safety_integrity_complete");
         }
         Ok(())
     })();
@@ -373,6 +393,7 @@ fn export_observed<G>(
         tmp.persist_noclobber(path).map_err(|e| e.error)?;
     }
     sync_parent(path)?;
+    stage("sqlite_safety_published");
     report(units, units);
     Ok(())
 }
@@ -432,8 +453,24 @@ fn verify_file(path: &Path, expected: Option<&str>) -> Result<()> {
         _ => Err(Error::Invalid("Restored configuration verification failed")),
     }
 }
-pub(crate) fn safety_copy(db: &Connection, path: &Path, kind: &str) -> Result<()> {
-    export(db, &safety_path(path, kind), None, true)
+pub(crate) fn safety_copy(
+    db: &Connection,
+    path: &Path,
+    kind: &str,
+    mark: Option<fn(&'static str)>,
+) -> Result<()> {
+    export_observed(
+        db,
+        &safety_path(path, kind),
+        None,
+        true,
+        Arc::new(AtomicBool::new(false)),
+        ExportObserver {
+            report: |_, _| {},
+            mark,
+        },
+        || Ok(()),
+    )
 }
 
 fn stage_config(files: &Files) -> Result<tempfile::TempDir> {
@@ -566,7 +603,7 @@ impl Store {
             Some(&files),
             options.include_history,
             cancel,
-            report,
+            ExportObserver { report, mark: None },
             || {
                 let staging = stage_config(&files)?;
                 permit(staging.path())

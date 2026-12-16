@@ -317,7 +317,10 @@ impl Store {
         }
         tx.execute("INSERT INTO articles(fetched,updated,revision,representative) SELECT fetched,updated,revision,? FROM articles WHERE id=?",[entry_id,old])?;
         let new = tx.last_insert_rowid();
-        tx.execute("INSERT INTO article_states SELECT ?,read_at,starred,read_later,hidden,acknowledged,score,manual_read,manual_star,manual_later,manual_hide,matched FROM article_states WHERE article_id=?",[new,old])?;
+        // The new logical ID gets an independent read epoch, not the old
+        // selection's token. The split trigger invalidates the old ID.
+        tx.execute("INSERT INTO article_states(article_id,read_at,starred,read_later,hidden,acknowledged,score,manual_read,manual_star,manual_later,manual_hide,matched)
+            SELECT ?,read_at,starred,read_later,hidden,acknowledged,score,manual_read,manual_star,manual_later,manual_hide,matched FROM article_states WHERE article_id=?",[new,old])?;
         tx.execute("INSERT INTO article_tags SELECT ?,name,automatic,manual FROM article_tags WHERE article_id=?",[new,old])?;
         tx.execute(
             "UPDATE feed_entries SET article_id=?,isolated=1 WHERE id=?",

@@ -4,6 +4,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use std::sync::atomic::Ordering;
 use unicode_width::UnicodeWidthStr;
 
+mod dwell_cases;
+
 fn row(id: i64) -> Row {
     Row {
         id,

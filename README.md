@@ -2,9 +2,13 @@
 
 <img align="right" src="assets/perch.svg" alt="Perch" width="96">
 
-Perch is a local, keyboard-first RSS reader for Windows 11 and Linux on x86-64. Skim new articles without marking them read, follow a saved search, or let a rule tag articles worth a closer look. No account or server is required.
+Perch is a local, keyboard-first RSS reader for Windows 11 and Linux on x86-64. Skim headlines, follow a saved search, or let a rule tag articles worth a closer look. No account or server is required.
 
 [User guide](docs/user/README.md) · [Keys](docs/user/keys.md) · [CLI](docs/user/cli.md) · [Settings](docs/user/configuration.md) · [日本語](README.ja.md)
+
+**New default, including existing profiles:** Select an unread article in the list and stay on it for **3 seconds** to mark it read. Moving past a headline quickly leaves it unread. Press `m` to put it back. For the previous behavior, set `auto_mark_read = false` under `[ui.articles]` in `config.toml`. [Change the delay or turn it off](docs/user/README.md#automatic-read-marking).
+
+**Upgrading from an earlier candidate?** Back up your profile before opening it. This build migrates the database to v5. The first launch can take longer because it copies and checks the database before opening the terminal UI. An older build cannot open the migrated database.
 
 ![Three-pane reader captured in the terminal integration test with synthetic subscriptions](docs/user/reader.svg)
 
