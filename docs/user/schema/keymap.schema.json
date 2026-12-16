@@ -1,0 +1,55 @@
+{
+  "$defs": {
+    "Binding": {
+      "anyOf": [
+        {
+          "description": "Command name; unbind removes a default.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Command",
+          "description": "Command plus arguments."
+        },
+        {
+          "description": "Commands to execute in order.",
+          "items": {
+            "$ref": "#/$defs/Command"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "Single command, command with arguments, or ordered sequence."
+    },
+    "Command": {
+      "additionalProperties": false,
+      "description": "Application command (never a shell expression).",
+      "properties": {
+        "args": {
+          "default": [],
+          "description": "Literal command arguments.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "Application command name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": {
+    "additionalProperties": {
+      "$ref": "#/$defs/Binding"
+    },
+    "type": "object"
+  },
+  "title": "Map_of_Map_of_Binding",
+  "type": "object"
+}

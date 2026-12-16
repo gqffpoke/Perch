@@ -1,0 +1,70 @@
+{
+  "$defs": {
+    "Style": {
+      "additionalProperties": false,
+      "description": "Semantic style overrides.",
+      "properties": {
+        "bg": {
+          "default": null,
+          "description": "Background palette key or color.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bold": {
+          "default": false,
+          "description": "Bold text.",
+          "type": "boolean"
+        },
+        "fg": {
+          "default": null,
+          "description": "Foreground palette key or color.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "italic": {
+          "default": false,
+          "description": "Italic text.",
+          "type": "boolean"
+        },
+        "underline": {
+          "default": false,
+          "description": "Underline text.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Override a built-in color scheme.",
+  "properties": {
+    "inherits": {
+      "default": "terminal",
+      "description": "Built-in base theme.",
+      "type": "string"
+    },
+    "palette": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Named colors.",
+      "type": "object"
+    },
+    "styles": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Style"
+      },
+      "default": {},
+      "description": "Styles by semantic role.",
+      "type": "object"
+    }
+  },
+  "title": "Theme",
+  "type": "object"
+}

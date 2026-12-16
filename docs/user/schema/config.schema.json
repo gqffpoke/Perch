@@ -1,0 +1,929 @@
+{
+  "$defs": {
+    "Articles": {
+      "additionalProperties": false,
+      "description": "Article listing options.",
+      "properties": {
+        "density": {
+          "default": "compact",
+          "description": "compact, comfortable, or expanded.",
+          "type": "string"
+        },
+        "order": {
+          "default": "desc",
+          "description": "asc or desc.",
+          "type": "string"
+        },
+        "sort": {
+          "default": "fetched",
+          "description": "Default sort field.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Auth": {
+      "additionalProperties": false,
+      "description": "Authentication profile with a strict origin allowlist, never a literal secret.",
+      "properties": {
+        "authorization_url": {
+          "description": "Authorization server URL.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_id": {
+          "description": "Public OAuth client identifier.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device_url": {
+          "description": "Device authorization endpoint.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "description": "Header name for a custom header.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "basic, bearer, header, cookie, cookie-file, or oauth2.",
+          "type": "string"
+        },
+        "origins": {
+          "description": "Permitted origins, with no path, query or fragment.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "redirect_uri": {
+          "description": "Authorization Code callback using http://127.0.0.1 and an explicit nonzero port.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "default": [],
+          "description": "Requested OAuth permissions.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "secret": {
+          "description": "Reference: keyring:ID, env:NAME, or file:PATH.",
+          "type": "string"
+        },
+        "store_content": {
+          "default": false,
+          "description": "Allow cleartext persistence of authenticated bodies and summaries.",
+          "type": "boolean"
+        },
+        "token_url": {
+          "description": "OAuth token exchange endpoint.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url_ref": {
+          "description": "Optional separate secret reference for the full private feed URL.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "description": "User name for HTTP Basic.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "origins",
+        "secret"
+      ],
+      "type": "object"
+    },
+    "Backup": {
+      "additionalProperties": false,
+      "description": "Backup retention, excluding manually created and migration copies.",
+      "properties": {
+        "daily": {
+          "default": false,
+          "description": "Take daily backups.",
+          "type": "boolean"
+        },
+        "generations": {
+          "default": 7,
+          "description": "Maximum number of automatic generations.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "include_history": {
+          "default": false,
+          "description": "Include local activity history in automatic backups.",
+          "type": "boolean"
+        },
+        "include_ui_state": {
+          "default": false,
+          "description": "Include the sanitized UI state in automatic backups when UI persistence is enabled.",
+          "type": "boolean"
+        },
+        "max_size": {
+          "default": "unlimited",
+          "description": "Limit the combined size of automatic backups, or unlimited.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Binding": {
+      "anyOf": [
+        {
+          "description": "Command name; unbind removes a default.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Command",
+          "description": "Command plus arguments."
+        },
+        {
+          "description": "Commands to execute in order.",
+          "items": {
+            "$ref": "#/$defs/Command"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "Single command, command with arguments, or ordered sequence."
+    },
+    "Browser": {
+      "additionalProperties": false,
+      "description": "Browser command as an argument vector.",
+      "properties": {
+        "command": {
+          "default": [],
+          "description": "Empty delegates to the OS. Use {url} in a separate argument.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Cache": {
+      "additionalProperties": false,
+      "description": "Transient data.",
+      "properties": {
+        "max_size": {
+          "default": "500MiB",
+          "description": "Total capacity in B, KiB, MiB, or GiB. A zero limit disables caching.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Code": {
+      "additionalProperties": false,
+      "description": "Code block presentation.",
+      "properties": {
+        "highlight": {
+          "default": true,
+          "description": "Highlight code blocks with an explicit language.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Command": {
+      "additionalProperties": false,
+      "description": "Application command (never a shell expression).",
+      "properties": {
+        "args": {
+          "default": [],
+          "description": "Literal command arguments.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "Application command name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    "Commands": {
+      "additionalProperties": false,
+      "description": "Named command definitions.",
+      "properties": {
+        "aliases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Binding"
+          },
+          "default": {},
+          "description": "Command aliases by name.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "DateTime": {
+      "additionalProperties": false,
+      "description": "Display and local-calendar policy.",
+      "properties": {
+        "article_detail": {
+          "default": "%Y-%m-%d %H:%M:%S %:z",
+          "description": "Absolute Chrono format for detailed dates.",
+          "type": "string"
+        },
+        "article_list": {
+          "default": "%Y-%m-%d %H:%M",
+          "description": "Absolute Chrono format for rows.",
+          "type": "string"
+        },
+        "timezone": {
+          "default": "local",
+          "description": "local, UTC, or an IANA time zone such as Asia/Tokyo.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "External": {
+      "additionalProperties": false,
+      "description": "External editor invocation.",
+      "properties": {
+        "editor": {
+          "default": [],
+          "description": "Editor program and arguments, with optional {file} placeholder.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "General": {
+      "additionalProperties": false,
+      "description": "Basic application preferences.",
+      "properties": {
+        "offline": {
+          "default": false,
+          "description": "Disable network jobs, including startup requests.",
+          "type": "boolean"
+        },
+        "remember_ui": {
+          "default": true,
+          "description": "Save non-sensitive navigation and layout state in the state directory.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Images": {
+      "additionalProperties": false,
+      "description": "Rendering for user-requested images.",
+      "properties": {
+        "protocol": {
+          "default": "auto",
+          "description": "auto, halfblocks, or sixel.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Layout": {
+      "additionalProperties": false,
+      "description": "Pane geometry; percentages apply to available width.",
+      "properties": {
+        "mode": {
+          "default": "horizontal",
+          "description": "horizontal, stacked, two-pane, or single.",
+          "type": "string"
+        },
+        "preview_width": {
+          "default": "40%",
+          "description": "Preferred preview width, in columns or as a percentage.",
+          "type": "string"
+        },
+        "sidebar_width": {
+          "default": "20%",
+          "description": "Preferred tree width, in columns or as a percentage.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Logging": {
+      "additionalProperties": false,
+      "description": "Application logging; never include bodies, credentials, or queries.",
+      "properties": {
+        "json": {
+          "default": false,
+          "description": "Format local log records as JSON.",
+          "type": "boolean"
+        },
+        "level": {
+          "default": "warn",
+          "description": "off, error, warn, info, debug, or trace; PERCH_LOG overrides this.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Mouse": {
+      "additionalProperties": false,
+      "description": "Pointer controls.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Enable terminal mouse capture.",
+          "type": "boolean"
+        },
+        "scroll_lines": {
+          "default": 3,
+          "description": "Scroll rows per notch.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Network": {
+      "additionalProperties": false,
+      "description": "Client policy. Credentials are always provided through a named reference.",
+      "properties": {
+        "connect_timeout": {
+          "default": "10s",
+          "description": "Connection timeout.",
+          "type": "string"
+        },
+        "proxy": {
+          "$ref": "#/$defs/Proxy",
+          "default": {
+            "mode": "system",
+            "url": null
+          },
+          "description": "Proxy selection."
+        },
+        "redirects": {
+          "default": 5,
+          "description": "Maximum number of redirects.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeout": {
+          "default": "30s",
+          "description": "Overall request timeout.",
+          "type": "string"
+        },
+        "tls": {
+          "$ref": "#/$defs/Tls",
+          "default": {
+            "ca_file": null
+          },
+          "description": "Additional trust material."
+        },
+        "user_agent": {
+          "default": null,
+          "description": "Optional non-secret HTTP user agent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Notifications": {
+      "additionalProperties": false,
+      "description": "Notification policy, off until explicitly enabled.",
+      "properties": {
+        "aggregate_count": {
+          "default": 5,
+          "description": "Maximum number of items per notification.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "aggregate_window": {
+          "default": "30s",
+          "description": "Collect matching items for this period.",
+          "type": "string"
+        },
+        "allow_duplicates": {
+          "default": false,
+          "description": "Allow new sources to notify about an existing article.",
+          "type": "boolean"
+        },
+        "allow_read": {
+          "default": false,
+          "description": "Allow notifications for auto-read items.",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Allow notifications for matching articles.",
+          "type": "boolean"
+        },
+        "quiet_days": {
+          "default": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "description": "Weekdays on which quiet hours begin (ISO Monday=1 through Sunday=7).",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "quiet_end": {
+          "default": null,
+          "description": "End of local quiet hours, HH:MM; may cross midnight.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quiet_start": {
+          "default": null,
+          "description": "Start of local quiet hours, HH:MM.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suppress_focused": {
+          "default": true,
+          "description": "Suppress when the terminal has focus.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Proxy": {
+      "additionalProperties": false,
+      "description": "HTTP or SOCKS5 proxy, without inline credentials.",
+      "properties": {
+        "mode": {
+          "default": "system",
+          "description": "system, off, or manual.",
+          "type": "string"
+        },
+        "url": {
+          "default": null,
+          "description": "Proxy URL required for manual mode.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Reader": {
+      "additionalProperties": false,
+      "description": "Full-screen reader options.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/Code",
+          "default": {
+            "highlight": true
+          },
+          "description": "Source code blocks."
+        },
+        "images": {
+          "$ref": "#/$defs/Images",
+          "default": {
+            "protocol": "auto"
+          },
+          "description": "Manually requested images only."
+        }
+      },
+      "type": "object"
+    },
+    "Refresh": {
+      "additionalProperties": false,
+      "description": "Request scheduling.",
+      "properties": {
+        "concurrency": {
+          "default": 16,
+          "description": "Maximum concurrent transfers across hosts.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "host_interval": {
+          "default": "1s",
+          "description": "Minimum time between requests to the same host.",
+          "type": "string"
+        },
+        "interval": {
+          "default": "15m",
+          "description": "Duration of at least one minute, or manual.",
+          "type": "string"
+        },
+        "per_host": {
+          "default": 2,
+          "description": "Maximum concurrent transfers per host.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale_after": {
+          "default": "30d",
+          "description": "Time without articles before warning.",
+          "type": "string"
+        },
+        "startup": {
+          "default": true,
+          "description": "Update due feeds on startup.",
+          "type": "boolean"
+        },
+        "surge_threshold": {
+          "default": 100,
+          "description": "Number of new items in one batch that triggers a surge warning.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Search": {
+      "additionalProperties": false,
+      "description": "Interactive searches.",
+      "properties": {
+        "debounce": {
+          "default": "200ms",
+          "description": "Delay before starting a new incremental search.",
+          "type": "string"
+        },
+        "history_limit": {
+          "default": 100,
+          "description": "Maximum number of saved history entries.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Sidebar": {
+      "additionalProperties": false,
+      "description": "Feed and folder tree.",
+      "properties": {
+        "hide_empty": {
+          "default": false,
+          "description": "Hide subscriptions with no unread items.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Storage": {
+      "additionalProperties": false,
+      "description": "Retention and revision handling.",
+      "properties": {
+        "max_entries": {
+          "default": null,
+          "description": "Optional per-source cap, subject to protection rules.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retention": {
+          "default": "90d",
+          "description": "Time since read; unlimited disables age-based expiration.",
+          "type": "string"
+        },
+        "unread_on_update": {
+          "default": false,
+          "description": "Mark changed articles unread.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Tls": {
+      "additionalProperties": false,
+      "description": "TLS trust settings.",
+      "properties": {
+        "ca_file": {
+          "default": null,
+          "description": "Optional additional PEM-encoded CA certificate file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Ui": {
+      "additionalProperties": false,
+      "description": "Terminal presentation and control.",
+      "properties": {
+        "articles": {
+          "$ref": "#/$defs/Articles",
+          "default": {
+            "density": "compact",
+            "order": "desc",
+            "sort": "fetched"
+          },
+          "description": "List presentation."
+        },
+        "datetime": {
+          "$ref": "#/$defs/DateTime",
+          "default": {
+            "article_detail": "%Y-%m-%d %H:%M:%S %:z",
+            "article_list": "%Y-%m-%d %H:%M",
+            "timezone": "local"
+          },
+          "description": "Absolute times and time zone."
+        },
+        "guide": {
+          "default": true,
+          "description": "Show key hints.",
+          "type": "boolean"
+        },
+        "icons": {
+          "default": "unicode",
+          "description": "unicode, ascii, or nerd.",
+          "type": "string"
+        },
+        "layout": {
+          "$ref": "#/$defs/Layout",
+          "default": {
+            "mode": "horizontal",
+            "preview_width": "40%",
+            "sidebar_width": "20%"
+          },
+          "description": "Pane arrangement."
+        },
+        "mouse": {
+          "$ref": "#/$defs/Mouse",
+          "default": {
+            "enabled": true,
+            "scroll_lines": 3
+          },
+          "description": "Terminal pointer input."
+        },
+        "sidebar": {
+          "$ref": "#/$defs/Sidebar",
+          "default": {
+            "hide_empty": false
+          },
+          "description": "Navigation tree."
+        },
+        "status": {
+          "default": true,
+          "description": "Show the status bar.",
+          "type": "boolean"
+        },
+        "theme": {
+          "default": "terminal",
+          "description": "Built-in or custom theme name.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Effective user settings. Missing entries inherit built-in defaults.",
+  "properties": {
+    "auth": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Auth"
+      },
+      "default": {},
+      "description": "Named authentication references, never credential values.",
+      "type": "object"
+    },
+    "backup": {
+      "$ref": "#/$defs/Backup",
+      "default": {
+        "daily": false,
+        "generations": 7,
+        "include_history": false,
+        "include_ui_state": false,
+        "max_size": "unlimited"
+      },
+      "description": "Automatic backup policy."
+    },
+    "browser": {
+      "$ref": "#/$defs/Browser",
+      "default": {
+        "command": []
+      },
+      "description": "External link opening."
+    },
+    "cache": {
+      "$ref": "#/$defs/Cache",
+      "default": {
+        "max_size": "500MiB"
+      },
+      "description": "Disposable caches."
+    },
+    "commands": {
+      "$ref": "#/$defs/Commands",
+      "default": {
+        "aliases": {}
+      },
+      "description": "Application commands (not shell expressions)."
+    },
+    "extends": {
+      "default": null,
+      "description": "Optional base TOML file, resolved relative to this file.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "external": {
+      "$ref": "#/$defs/External",
+      "default": {
+        "editor": []
+      },
+      "description": "Other external commands."
+    },
+    "general": {
+      "$ref": "#/$defs/General",
+      "default": {
+        "offline": false,
+        "remember_ui": true
+      },
+      "description": "Startup and connectivity preferences."
+    },
+    "logging": {
+      "$ref": "#/$defs/Logging",
+      "default": {
+        "json": false,
+        "level": "warn"
+      },
+      "description": "Local diagnostics."
+    },
+    "network": {
+      "$ref": "#/$defs/Network",
+      "default": {
+        "connect_timeout": "10s",
+        "proxy": {
+          "mode": "system",
+          "url": null
+        },
+        "redirects": 5,
+        "timeout": "30s",
+        "tls": {
+          "ca_file": null
+        },
+        "user_agent": null
+      },
+      "description": "HTTP client preferences."
+    },
+    "notifications": {
+      "$ref": "#/$defs/Notifications",
+      "default": {
+        "aggregate_count": 5,
+        "aggregate_window": "30s",
+        "allow_duplicates": false,
+        "allow_read": false,
+        "enabled": false,
+        "quiet_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "quiet_end": null,
+        "quiet_start": null,
+        "suppress_focused": true
+      },
+      "description": "Operating-system notifications."
+    },
+    "reader": {
+      "$ref": "#/$defs/Reader",
+      "default": {
+        "code": {
+          "highlight": true
+        },
+        "images": {
+          "protocol": "auto"
+        }
+      },
+      "description": "Full-screen reading."
+    },
+    "refresh": {
+      "$ref": "#/$defs/Refresh",
+      "default": {
+        "concurrency": 16,
+        "host_interval": "1s",
+        "interval": "15m",
+        "per_host": 2,
+        "stale_after": "30d",
+        "startup": true,
+        "surge_threshold": 100
+      },
+      "description": "Automatic refresh and scheduling."
+    },
+    "schema_version": {
+      "default": 1,
+      "description": "Configuration format version. Changes require explicit migration.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "search": {
+      "$ref": "#/$defs/Search",
+      "default": {
+        "debounce": "200ms",
+        "history_limit": 100
+      },
+      "description": "Interactive query preferences."
+    },
+    "storage": {
+      "$ref": "#/$defs/Storage",
+      "default": {
+        "max_entries": null,
+        "retention": "90d",
+        "unread_on_update": false
+      },
+      "description": "Retention and article behavior."
+    },
+    "ui": {
+      "$ref": "#/$defs/Ui",
+      "default": {
+        "articles": {
+          "density": "compact",
+          "order": "desc",
+          "sort": "fetched"
+        },
+        "datetime": {
+          "article_detail": "%Y-%m-%d %H:%M:%S %:z",
+          "article_list": "%Y-%m-%d %H:%M",
+          "timezone": "local"
+        },
+        "guide": true,
+        "icons": "unicode",
+        "layout": {
+          "mode": "horizontal",
+          "preview_width": "40%",
+          "sidebar_width": "20%"
+        },
+        "mouse": {
+          "enabled": true,
+          "scroll_lines": 3
+        },
+        "sidebar": {
+          "hide_empty": false
+        },
+        "status": true,
+        "theme": "terminal"
+      },
+      "description": "Layout and display."
+    }
+  },
+  "title": "Config",
+  "type": "object"
+}

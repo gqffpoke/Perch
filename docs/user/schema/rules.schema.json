@@ -1,0 +1,315 @@
+{
+  "$defs": {
+    "Action": {
+      "description": "Declarative, non-executable actions. The last action on each field wins,\nexcept that notification suppression cannot be undone by a later request.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Mark as read without acknowledging revisions.",
+          "properties": {
+            "type": {
+              "const": "mark_read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Restore unread status.",
+          "properties": {
+            "type": {
+              "const": "mark_unread",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Star the article.",
+          "properties": {
+            "type": {
+              "const": "star",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Remove a star.",
+          "properties": {
+            "type": {
+              "const": "unstar",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Save for later.",
+          "properties": {
+            "type": {
+              "const": "read_later",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Remove from the reading queue.",
+          "properties": {
+            "type": {
+              "const": "remove_read_later",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Hide from normal views.",
+          "properties": {
+            "type": {
+              "const": "hide",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Show in normal views.",
+          "properties": {
+            "type": {
+              "const": "unhide",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Assign an automatic tag.",
+          "properties": {
+            "tag": {
+              "description": "Nonempty tag label.",
+              "type": "string"
+            },
+            "type": {
+              "const": "add_tag",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Remove matching automatic tags.",
+          "properties": {
+            "tag": {
+              "description": "Tag label compared after normalization.",
+              "type": "string"
+            },
+            "type": {
+              "const": "remove_tag",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tag"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Add a signed contribution once per matching logical article.",
+          "properties": {
+            "type": {
+              "const": "add_score",
+              "type": "string"
+            },
+            "value": {
+              "description": "Amount added before final range validation.",
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Request a post-commit notification.",
+          "properties": {
+            "type": {
+              "const": "notify",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Block all notifications for this evaluation.",
+          "properties": {
+            "type": {
+              "const": "suppress_notification",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "End the current and all subsequent rules immediately.",
+          "properties": {
+            "type": {
+              "const": "stop_processing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "One ordered rule. Absence of `enabled` and `on` means enabled for all triggers.\nConditions are validated at [RuleSet::compile] time.",
+      "properties": {
+        "actions": {
+          "description": "Actions performed in source order.",
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "type": "array"
+        },
+        "condition": {
+          "description": "Search expression without saved-search references.",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this rule participates in evaluations.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Stable identifier, unique even among disabled rules.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Label used by the editor and change previews.",
+          "type": "string"
+        },
+        "on": {
+          "default": [
+            "new_article",
+            "article_updated",
+            "new_source",
+            "manual"
+          ],
+          "description": "Events that may run this rule.",
+          "items": {
+            "$ref": "#/$defs/Trigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "condition",
+        "actions"
+      ],
+      "type": "object"
+    },
+    "Trigger": {
+      "description": "Event that caused a rule evaluation. Names use snake_case on disk.",
+      "oneOf": [
+        {
+          "const": "new_article",
+          "description": "First delivery of a logical article.",
+          "type": "string"
+        },
+        {
+          "const": "article_updated",
+          "description": "A substantive revision.",
+          "type": "string"
+        },
+        {
+          "const": "new_source",
+          "description": "Additional delivery of an existing article.",
+          "type": "string"
+        },
+        {
+          "const": "manual",
+          "description": "Explicit preview or reapplication. Never sends notifications.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "rules": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Rule"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "title": "RulesFile",
+  "type": "object"
+}

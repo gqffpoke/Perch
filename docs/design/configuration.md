@@ -12,7 +12,7 @@ CLI一時指定、フィード差分、プロファイル固有、明示継承�
 | searches.toml | 安定ID、名前、query、1段のgroup、sort、order |
 | themes/*.toml | 組込テーマの継承、パレットと意味別スタイル |
 
-全ファイル省略可。以下は仕様例。実ファイルは生成しない。
+全ファイル省略可。以下は仕様例。利用者が明示した場合だけ、config init で実ファイルを作成する。
 
 ```toml
 schema_version = 1
@@ -53,4 +53,4 @@ actions = [{type="add_tag", tag="release"}, {type="add_score", value=100}]
 
 単位はms/s/m/h/d/wとB/KiB/MiB/GiB。manual、unlimitedは対応する項目のみ。timezoneはlocal、UTC、IANA名。日付境界と静音時間も同じ設定を参照。
 
-serde・tomlで型付き検証、toml_editでコメントを保持。ファイル監視は300ms集約して変更群全体を検証後に切替。未知キーと位置・候補を表示。失敗時は以前の正常値を維持、初回は復旧モードで自動取得・削除・通知等を停止。外部変更競合を検出しリンク先を尊重した安全な置換。スキーマ移行は明示操作。JSON Schema、既定例、リファレンスを型から生成予定。
+serde・tomlで型付き検証、toml_editでコメントを保持。ファイル監視は300ms集約して変更群全体を検証後に切替。未知キーと位置・候補を表示。失敗時は以前の正常値を維持、初回は復旧モードで自動取得・削除・通知等を停止。外部変更競合を検出しリンク先を尊重した安全な置換。スキーマ移行は明示操作。JSON Schema、既定例、リファレンスは型定義から生成する。実際の反映と検証範囲は[設定経路の監査](../testing/configuration-audit.md)を参照。

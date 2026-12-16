@@ -2,6 +2,8 @@
 
 Rust 2024 stable、Cargo Workspace resolver 3。workspace.package、dependencies、lints を継承し全内部パッケージは publish=false。Cargo.lock を管理する。選択機能は desktop-notifications、inline-images、syntax-highlighting、system-keyring。配布時は全機能を含める。
 
+設計上の責務の流れ（Cargoパッケージの直接依存とは区別する）。
+
 ```mermaid
 flowchart TD
   bin[perch] --> tui[perch-tui]
@@ -15,6 +17,8 @@ flowchart TD
   platform --> app
   app --> core[perch-core]
 ```
+
+初回実装では 具体的な services と TUI・CLI の変換を実行ファイルクレートが所有する。Rustの直接依存では perch-app・perch-storage・perch-tui が perch-core を利用する。perch-fetch と perch-platform は相互にも perch-app にも依存しない。複製した境界traitを先に設けず、実際に代替実装が必要な境界だけを公開する。
 
 | 層 | 責務 |
 |---|---|

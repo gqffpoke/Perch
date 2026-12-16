@@ -1,0 +1,35 @@
+[package]
+name = "perch-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["syntax-highlighting", "inline-images"]
+syntax-highlighting = ["dep:syntect"]
+inline-images = ["dep:image", "dep:ratatui-image"]
+
+[dependencies]
+perch-core.workspace = true
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+crossterm = "0.29"
+chrono.workspace = true
+chrono-tz.workspace = true
+serde_json.workspace = true
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+scraper = { version = "0.29", default-features = false }
+url.workspace = true
+ego-tree = "0.11"
+syntect = { version = "5.3", optional = true, default-features = false, features = ["default-fancy"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "webp"], optional = true }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"], optional = true }
+
+
+[dev-dependencies]
+tempfile.workspace = true

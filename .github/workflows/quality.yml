@@ -1,0 +1,158 @@
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      prepare_draft:
+        description: Create a draft release for this tag after all checks
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        rust: [stable, '1.90.0']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install ${{ matrix.rust }} --profile minimal --component clippy,rustfmt
+          rustup default ${{ matrix.rust }}
+          rustc -vV
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: perch-${{ runner.os }}-${{ runner.arch }}-${{ matrix.rust }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - if: matrix.rust == 'stable' && runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - if: matrix.rust == 'stable'
+        run: cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+      - run: cargo build --workspace --locked
+      - run: cargo nextest run --workspace --locked
+      - if: matrix.rust == 'stable'
+        run: cargo nextest run --workspace --locked --all-features
+      - if: matrix.rust == 'stable'
+        run: cargo test --workspace --locked --all-features --doc
+      - if: matrix.rust == 'stable'
+        name: Validate Rustdoc links
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
+        run: cargo doc --workspace --locked --all-features --no-deps
+      - if: matrix.rust == 'stable' && runner.os == 'Linux'
+        name: Verify long-run audit fixtures
+        run: python3 -B -m unittest discover -s scripts -p test_soak_audit.py
+      - if: matrix.rust == 'stable'
+        run: cargo build --workspace --locked --no-default-features
+      - if: matrix.rust == 'stable'
+        run: cargo nextest run --workspace --locked --no-default-features
+      - if: matrix.rust == 'stable'
+        run: cargo build --workspace --release --locked --all-features
+      - if: matrix.rust == 'stable'
+        name: Verify isolated desktop fixture without a desktop
+        env:
+          PERCH_FIXTURE_BINARY: target/release/perch${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: python -B -W error -m unittest discover -s scripts -p test_windows_desktop_fixture.py
+      - if: matrix.rust == 'stable' && runner.os == 'Linux'
+        name: Verify generated documentation and notices
+        run: |
+          cargo run --locked -p perch-app --example config_reference
+          python3 scripts/reference.py --binary target/release/perch
+          python3 scripts/licenses.py --check
+          git diff --exit-code -- docs/user
+      - if: matrix.rust == 'stable' && runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/v')
+        run: objcopy --only-keep-debug target/release/perch target/release/perch.debug
+      - if: matrix.rust == 'stable' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ runner.os }}
+          path: |
+            target/release/perch.pdb
+            target/release/perch.debug
+          if-no-files-found: error
+      - if: matrix.rust == 'stable' && runner.os == 'Windows'
+        run: python scripts/package.py --target x86_64-pc-windows-msvc --binary target/release/perch.exe
+      - if: matrix.rust == 'stable' && runner.os == 'Linux'
+        run: python3 scripts/package.py --target x86_64-unknown-linux-gnu --binary target/release/perch
+      - if: matrix.rust == 'stable'
+        run: python -B scripts/smoke.py
+      - if: matrix.rust == 'stable' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: perch-${{ runner.os }}
+          path: |
+            local-release/*.zip
+            local-release/*.tar.gz
+          if-no-files-found: error
+
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov,nextest
+      - run: cargo llvm-cov nextest --workspace --all-features --locked --lcov --output-path coverage.lcov
+      - name: Measure coverage effort targets
+        run: |
+          cargo llvm-cov report --json --summary-only --output-path coverage.json
+          python3 -B scripts/coverage_summary.py coverage.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: |
+            coverage.lcov
+            coverage.json
+
+  draft:
+    name: Manual draft for a verified tag
+    needs: [verify, coverage]
+    if: github.event_name == 'workflow_dispatch' && inputs.prepare_draft && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: perch-*
+          path: local-release
+          merge-multiple: true
+      - name: Create a draft (never publishes the release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$TAG" = "v$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          test -f "local-release/perch-$TAG-x86_64-pc-windows-msvc.zip"
+          test -f "local-release/perch-$TAG-x86_64-unknown-linux-gnu.tar.gz"
+          python3 scripts/package.py --checksums-only
+          (cd local-release && sha256sum --check SHA256SUMS)
+          gh release create "$TAG" --draft --verify-tag --generate-notes local-release/*

@@ -1,0 +1,68 @@
+{
+  "$defs": {
+    "SavedSearch": {
+      "additionalProperties": false,
+      "description": "Virtual feed definition with a stable identifier.",
+      "properties": {
+        "group": {
+          "description": "Optional single grouping level.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Unique stable name used by search:ID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Label to display.",
+          "type": "string"
+        },
+        "order": {
+          "description": "Override the default order.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "description": "Search expression.",
+          "type": "string"
+        },
+        "sort": {
+          "description": "Override the default sort.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "query"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "searches": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SavedSearch"
+      },
+      "type": "array"
+    }
+  },
+  "title": "SearchesFile",
+  "type": "object"
+}

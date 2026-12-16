@@ -1,0 +1,5 @@
+/target/
+/local-release/
+/coverage/
+*.profraw
+*.profdata

@@ -1,0 +1,107 @@
+schema_version = 1
+
+[general]
+offline = false
+remember_ui = true
+
+[ui]
+theme = "terminal"
+icons = "unicode"
+status = true
+guide = true
+
+[ui.layout]
+mode = "horizontal"
+sidebar_width = "20%"
+preview_width = "40%"
+
+[ui.articles]
+density = "compact"
+sort = "fetched"
+order = "desc"
+
+[ui.sidebar]
+hide_empty = false
+
+[ui.datetime]
+timezone = "local"
+article_list = "%Y-%m-%d %H:%M"
+article_detail = "%Y-%m-%d %H:%M:%S %:z"
+
+[ui.mouse]
+enabled = true
+scroll_lines = 3
+
+[reader.images]
+protocol = "auto"
+
+[reader.code]
+highlight = true
+
+[refresh]
+startup = true
+interval = "15m"
+concurrency = 16
+per_host = 2
+host_interval = "1s"
+stale_after = "30d"
+surge_threshold = 100
+
+[network]
+connect_timeout = "10s"
+timeout = "30s"
+redirects = 5
+
+[network.proxy]
+mode = "system"
+
+[network.tls]
+
+[auth]
+
+[storage]
+retention = "90d"
+unread_on_update = false
+
+[search]
+debounce = "200ms"
+history_limit = 100
+
+[notifications]
+enabled = false
+suppress_focused = true
+allow_duplicates = false
+allow_read = false
+aggregate_window = "30s"
+aggregate_count = 5
+quiet_days = [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+]
+
+[backup]
+daily = false
+include_history = false
+include_ui_state = false
+generations = 7
+max_size = "unlimited"
+
+[cache]
+max_size = "500MiB"
+
+[browser]
+command = []
+
+[external]
+editor = []
+
+[logging]
+level = "warn"
+json = false
+
+[commands.aliases]

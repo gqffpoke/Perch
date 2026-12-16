@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Perch: songbird and feed waves</title>
+  <path fill="#2A9D8F" fill-rule="evenodd" d="M35 75 10 99 42 93Q50 99 60 99C80 99 91 82 90 64V52C90 29 59 24 50 45Q47 54 43 61ZM73 43a5 5 0 1 0 .01 10 5 5 0 0 0-.01-10M42 76Q58 58 74 63 64 86 42 76"/>
+  <path fill="#EE842D" d="M94 45 111 53 94 59Z"/>
+  <path d="M53 95v12m16-12v12M25 109h80" stroke="#2A9D8F" fill="none" stroke-width="7" stroke-linecap="round"/>
+  <path d="M76 22c12 1 22 7 27 16M78 8c17 1 32 10 39 25" stroke="#EE842D" fill="none" stroke-width="7" stroke-linecap="round"/>
+</svg>

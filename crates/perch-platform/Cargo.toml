@@ -1,0 +1,36 @@
+[package]
+name = "perch-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["system-keyring", "desktop-notifications"]
+desktop-notifications = ["dep:notify-rust"]
+system-keyring = ["dep:keyring"]
+
+[dependencies]
+arboard = { version = "3.7", default-features = false }
+blake3 = "1"
+interprocess = { version = "2.4.11", features = ["tokio"] }
+notify-rust = { version = "4.19", optional = true }
+tokio = { workspace = true, features = ["net", "io-util"] }
+url.workspace = true
+webbrowser = { version = "1.2", features = ["hardened"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", optional = true, default-features = false, features = ["windows-native"] }
+winsafe = { version = "0.0.29", features = ["advapi"] }
+widestring = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+keyring = { version = "3.6", optional = true, default-features = false, features = ["async-secret-service","async-io","crypto-rust"] }
+
+[dev-dependencies]
+tempfile.workspace = true

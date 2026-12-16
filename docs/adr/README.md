@@ -13,4 +13,13 @@
 | 009 nextest | 採用 | 開発・CIの通常試験を統一。stableのdoctestだけCargo併用 |
 | 010 配布 | 採用 | 初回はZIPとtar.gzのみ。パッケージ登録と自己更新を保守対象から除外 |
 
-根拠は[検証記録](../benchmarks/search.md)、[テスト方針](../testing/strategy.md)、[決定履歴](../planning/decisions.md)を参照。
+設計段階の一覧。実装時に具体化した根拠と代償は下記の個別ADRに残す。[要求ID別の検証記録](../testing/release-verification.md)、[検索の予備調査](../benchmarks/search.md)、[テスト方針](../testing/strategy.md)、[決定履歴](../planning/decisions.md)を参照。
+
+
+- [ADR 001 — 初回実装の実行モデル](001-runtime-foundation.md)
+
+- [ADR 002 — フィード設定の継承と更新期限](002-feed-overrides-and-refresh.md)
+
+- [ADR 003 — 設定のステージングと原子的な反映](003-transactional-config-reload.md)
+
+- [ADR 004 — 同一読取時点での一覧の先行表示](004-progressive-browse.md)
