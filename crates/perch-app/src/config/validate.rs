@@ -232,6 +232,12 @@ impl ConfigSet {
             "unsupported schema_version (expected 1)",
         )?;
         let ui = &c.ui;
+        let guide = duration_ms(&ui.keybindings.guide_delay)?;
+        let timeout = duration_ms(&ui.keybindings.timeout)?;
+        ensure(
+            timeout == 0 || guide < timeout,
+            "ui.keybindings.guide_delay must be shorter than timeout unless timeout is zero",
+        )?;
         one_of(
             "ui.layout.mode",
             &ui.layout.mode,
@@ -434,7 +440,7 @@ impl ConfigSet {
                 "searches.toml: only one group level is allowed",
             )?;
             sort_order(
-                saved.sort.as_deref().unwrap_or("fetched"),
+                saved.sort.as_deref().unwrap_or("published"),
                 saved.order.as_deref().unwrap_or("desc"),
             )?;
             ensure(

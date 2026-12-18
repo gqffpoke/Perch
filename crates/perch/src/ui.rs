@@ -67,13 +67,30 @@ fn ui_options(engine: &Engine) -> Options {
         .get(&active.config.ui.theme)
         .and_then(|theme| serde_json::to_value(theme).ok())
         .unwrap_or_default();
+    let mut config = serde_json::to_value(&active.config).unwrap_or_default();
+    // The reader uses compact date variants only when no format was specified.
+    if !active.sources().contains_key("ui.datetime.article_detail")
+        && let Some(dt) = config
+            .pointer_mut("/ui/datetime")
+            .and_then(Value::as_object_mut)
+    {
+        dt.remove("article_detail");
+    }
+    let keys = &active.config.ui.keybindings;
+    let duration = |value: &str| {
+        std::time::Duration::from_millis(
+            config::duration_ms(value).expect("validated key timing") as u64
+        )
+    };
     Options {
+        guide_delay: duration(&keys.guide_delay),
+        key_timeout: duration(&keys.timeout),
         privacy_held,
         privacy_epoch,
         auto_mark_read_epoch,
         auto_mark_read_delay,
         read_only: engine.read_only || engine.storage_recovery().is_some(),
-        config: serde_json::to_value(&active.config).unwrap_or_default(),
+        config,
         keymap: serde_json::to_value(&active.keymap).unwrap_or_default(),
         theme,
         recovery: recovery.or_else(|| engine.storage_recovery()),
@@ -427,15 +444,13 @@ impl Backend {
         cancel: Arc<AtomicBool>,
         reuse: bool,
     ) -> Result<Response> {
-        if key.2 == "fetched"
-            && key.3
+        let settings = self.engine.settings();
+        let default_sort = settings.config.ui.articles.sort;
+        let default_desc = settings.config.ui.articles.order != "asc";
+        if key.2 == default_sort
+            && key.3 == default_desc
             && let Some(id) = key.0.trim().strip_prefix("search:")
-            && let Some(saved) = self
-                .engine
-                .settings()
-                .searches
-                .into_iter()
-                .find(|search| search.id == id)
+            && let Some(saved) = settings.searches.into_iter().find(|search| search.id == id)
         {
             if let Some(sort) = saved.sort {
                 key.2 = sort;
@@ -482,7 +497,7 @@ impl Backend {
                     Some(total) => total,
                     None => db.unread()?,
                 };
-                Ok((db.feeds()?, total, db.folders()?))
+                Ok((db.feeds()?, total, db.folder_counts()?))
             })?;
             if known_total.is_none() && generation == engine.version() {
                 self.summaries.record_total(generation, total);
@@ -509,12 +524,10 @@ impl Backend {
                 if plan != NEVER && plan > 0 {
                     next_refresh = Some(next_refresh.map_or(plan, |last: i64| last.min(plan)));
                 }
-                if !count_settings.config.ui.sidebar.hide_empty
-                    || measured.is_none()
-                    || count != 0
-                    || feed.pinned
+                // The TUI owns hide-empty so it can reveal newly placed feeds.
                 {
                     sources.push(Source {
+                        folder_counts: (0, 0),
                         feed: Some(feed.id),
                         query: String::new(),
                         title: feed.title.clone(),
@@ -531,7 +544,7 @@ impl Backend {
                     });
                 }
             }
-            for path in folders {
+            for (path, subscriptions, children) in folders {
                 let query = format!("folder:{}", quote(&path));
                 let count = counts.folders.get(&path).copied().unwrap_or(0).max(0) as usize;
                 let mut pieces: Vec<_> = path.split('/').map(str::to_owned).collect();
@@ -540,6 +553,7 @@ impl Backend {
                     query,
                     title,
                     path: pieces,
+                    folder_counts: (subscriptions, children),
                     unread: count,
                     ..Source::default()
                 });
@@ -714,6 +728,70 @@ impl Backend {
                 };
                 action_output(call(Command::Article(command))?)
             }
+            "feed_discover" => {
+                let args: Value = serde_json::from_str(value)?;
+                let url = args["url"].as_str().context("Missing subscription URL")?;
+                let auth = args["auth"].as_str().map(str::to_owned);
+                let find_existing = |target: &str| -> Result<Option<storage::Feed>> {
+                    let Some(normalized) = perch_core::subscription_url(target) else {
+                        return Ok(None);
+                    };
+                    engine.read(|db| {
+                        Ok(db
+                            .feeds()?
+                            .into_iter()
+                            .find(|f| f.auth == auth && f.url == normalized))
+                    })
+                };
+                let direct = find_existing(url)?;
+                if let Some(existing) = direct.as_ref().filter(|f| !f.archived) {
+                    return panel(
+                        "Already subscribed",
+                        vec![format!("{} {}", existing.id, existing.title)],
+                    );
+                }
+                let candidates = engine.discover_subscription(url.to_owned(), auth.clone())?;
+                if candidates.is_empty()
+                    && let Some(existing) = direct
+                {
+                    return panel("Restore subscription", vec![existing.folder]);
+                }
+                if candidates.len() == 1
+                    && let Some(existing) = find_existing(&candidates[0])?
+                {
+                    if !existing.archived {
+                        return panel(
+                            "Already subscribed",
+                            vec![format!("{} {}", existing.id, existing.title)],
+                        );
+                    }
+                    return panel(
+                        "Restore subscription",
+                        vec![existing.folder, candidates[0].clone()],
+                    );
+                }
+                if candidates.len() > 1 {
+                    let archived = engine.read(|db| {
+                        Ok(db
+                            .feeds()?
+                            .into_iter()
+                            .filter(|f| f.archived && f.auth == auth)
+                            .map(|f| (f.url, f.folder))
+                            .collect::<std::collections::HashMap<_, _>>())
+                    })?;
+                    return Ok(Response::FeedChoices(
+                        candidates
+                            .into_iter()
+                            .map(|url| {
+                                let folder = perch_core::subscription_url(&url)
+                                    .and_then(|key| archived.get(&key).cloned());
+                                (url, folder)
+                            })
+                            .collect(),
+                    ));
+                }
+                panel("Available feeds", candidates)
+            }
             "feed_add" => {
                 #[derive(serde::Deserialize)]
                 struct Add {
@@ -723,6 +801,7 @@ impl Backend {
                     auth: Option<String>,
                     offline: Option<bool>,
                     candidate: Option<usize>,
+                    expected_candidate: Option<String>,
                 }
                 let args = if value.starts_with('{') {
                     serde_json::from_str::<Add>(value).context("Invalid subscription options.")?
@@ -734,8 +813,23 @@ impl Backend {
                         auth: None,
                         offline: None,
                         candidate: None,
+                        expected_candidate: None,
                     }
                 };
+                let target_url = args.expected_candidate.as_deref().unwrap_or(&args.url);
+                if let Some(normalized) = perch_core::subscription_url(target_url)
+                    && let Some(existing) = engine.read(|db| {
+                        Ok(db
+                            .feeds()?
+                            .into_iter()
+                            .find(|f| !f.archived && f.auth == args.auth && f.url == normalized))
+                    })?
+                {
+                    return panel(
+                        "Already subscribed",
+                        vec![format!("{} {}", existing.id, existing.title)],
+                    );
+                }
                 let result = engine.execute(
                     Command::Feed(FeedCmd::Add {
                         url: args.url,
@@ -744,6 +838,7 @@ impl Backend {
                         auth: args.auth,
                         offline: args.offline.unwrap_or(false),
                         candidate: args.candidate,
+                        expected_candidate: args.expected_candidate,
                     }),
                     Format::Json,
                     true,
@@ -758,6 +853,12 @@ impl Backend {
                             .filter_map(|c| c.get("url").and_then(Value::as_str).map(str::to_owned))
                             .collect(),
                     );
+                }
+                if result.code == 0
+                    && let Ok(data) = serde_json::from_str::<Value>(&result.stdout)
+                    && let Some(id) = data["feed_id"].as_i64().or_else(|| data["id"].as_i64())
+                {
+                    return Ok(Response::FeedPlaced(id));
                 }
                 action_output(result)
             }
@@ -798,6 +899,9 @@ impl Backend {
                         Vec::new()
                     },
                 }))?;
+                if name == "feed_move" && out.code == 0 {
+                    return Ok(Response::FeedPlaced(selected_feed()?));
+                }
                 let response = action_output(out)?;
                 if name == "feed_set" {
                     Ok(Response::Message("Subscription setting saved.".into()))
@@ -805,21 +909,23 @@ impl Backend {
                     Ok(response)
                 }
             }
-            "folder_add" | "folder_rename" => {
-                action_output(call(Command::Feed(FeedCmd::Folder {
-                    command: if name == "folder_add" {
-                        FolderCmd::Add { path: value.into() }
-                    } else {
-                        let (old, new) = value
-                            .split_once(" -> ")
-                            .context("Enter the existing and new folder as: Old -> New.")?;
-                        FolderCmd::Rename {
-                            path: old.into(),
-                            new_path: new.into(),
-                        }
-                    },
-                }))?)
-            }
+            "folder_remove" => action_output(call(Command::Feed(FeedCmd::Folder {
+                command: FolderCmd::Remove {
+                    path: value.into(),
+                    unfile: false,
+                },
+            }))?),
+            "folder_rename" => action_output(call(Command::Feed(FeedCmd::Folder {
+                command: {
+                    let (old, new) = value
+                        .split_once(" -> ")
+                        .context("Enter the existing and new folder as: Old -> New.")?;
+                    FolderCmd::Rename {
+                        path: old.into(),
+                        new_path: new.into(),
+                    }
+                },
+            }))?),
             "feed_info" | "feed_settings" => {
                 let id = selected_feed()?;
                 let output = engine.execute(
@@ -1354,6 +1460,181 @@ mod tests {
     #[test]
     fn quoted_folder_escapes_spaces_and_quotes() {
         assert_eq!(super::quote("x/a \"b\""), "\"x/a \\\"b\\\"\"");
+    }
+
+    #[test]
+    fn saved_search_explicit_sort_overrides_published_default() {
+        use super::{Backend, Engine, Request, Response};
+        use perch_app::config::{Options, Paths};
+        use perch_storage::{Entry, Feed};
+        use std::{
+            fs,
+            sync::{Arc, atomic::AtomicBool},
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::resolve(&Options {
+            config_dir: Some(temp.path().join("config")),
+            data_dir: Some(temp.path().join("data")),
+            ..Default::default()
+        })
+        .unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        fs::write(
+            paths.config.join("searches.toml"),
+            "schema_version = 1\n[[searches]]\nid = \"by-title\"\nname = \"By Title\"\nquery = \"is:unread\"\nsort = \"title\"\norder = \"asc\"\n",
+        )
+        .unwrap();
+        let engine = Arc::new(Engine::new(paths, false).unwrap());
+        engine.ensure_database().unwrap();
+        engine
+            .write(|db| {
+                let fid = db.add_feed(&Feed {
+                    url: "https://example.invalid/feed.xml".into(),
+                    title: "Example".into(),
+                    ..Feed::default()
+                })?;
+                for (id, title, published) in [
+                    ("1", "Zeta", 3_000_000),
+                    ("2", "Alpha", 1_000_000),
+                    ("3", "Middle", 2_000_000),
+                ] {
+                    db.ingest(
+                        fid,
+                        &[Entry {
+                            external_id: Some(id.into()),
+                            title: title.into(),
+                            url: format!("https://example.invalid/{id}"),
+                            published: Some(published),
+                            ..Entry::default()
+                        }],
+                        4_000_000,
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let mut backend = Backend::new(engine);
+        let Response::List(page) = backend
+            .request(Request::List {
+                query: "search:by-title".into(),
+                feed: None,
+                offset: 0,
+                limit: 10,
+                sort: "published".into(),
+                descending: true,
+                cancel: Arc::new(AtomicBool::new(false)),
+                incremental: false,
+                reuse: false,
+            })
+            .unwrap()
+        else {
+            panic!("expected list response");
+        };
+        let titles: Vec<_> = page.rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, vec!["Alpha", "Middle", "Zeta"]);
+    }
+
+    #[test]
+    fn feed_discover_detects_single_candidate_duplicate_and_archived_restore() {
+        use super::{Backend, Engine, Request, Response};
+        use perch_app::config::{Options, Paths};
+        use perch_storage::Feed;
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::Arc,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for i in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let body = format!(
+                    "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"http://{addr}/rss.xml\"></head><body>hi</body></html>"
+                );
+                let body = if i == 2 {
+                    body.replace("</head>",r#"<link rel="alternate" type="application/rss+xml" href="/second.xml"></head>"#)
+                } else {
+                    body
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::resolve(&Options {
+            config_dir: Some(temp.path().join("config")),
+            data_dir: Some(temp.path().join("data")),
+            ..Default::default()
+        })
+        .unwrap();
+        let engine = Arc::new(Engine::new(paths, false).unwrap());
+        engine.ensure_database().unwrap();
+        let feed_url = format!("http://{addr}/rss.xml");
+        let fid = engine
+            .write(|db| {
+                Ok(db.add_feed(&Feed {
+                    url: feed_url.clone(),
+                    title: "Existing Feed".into(),
+                    folder: "Tech".into(),
+                    ..Feed::default()
+                })?)
+            })
+            .unwrap();
+        let mut backend = Backend::new(engine.clone());
+        let site_payload =
+            serde_json::json!({"url": format!("http://{addr}/"), "auth": null}).to_string();
+        let Response::Panel { title, lines } = backend
+            .request(Request::Action {
+                name: "feed_discover".into(),
+                ids: vec![],
+                feed: None,
+                value: site_payload.clone(),
+            })
+            .unwrap()
+        else {
+            panic!("expected panel");
+        };
+        assert_eq!(title, "Already subscribed");
+        assert_eq!(lines, vec![format!("{fid} Existing Feed")]);
+
+        engine.write(|db| Ok(db.remove_feed(fid, false)?)).unwrap();
+        let Response::Panel { title, lines } = backend
+            .request(Request::Action {
+                name: "feed_discover".into(),
+                ids: vec![],
+                feed: None,
+                value: site_payload.clone(),
+            })
+            .unwrap()
+        else {
+            panic!("expected restore panel");
+        };
+        assert_eq!(title, "Restore subscription");
+        assert_eq!(lines, vec!["Tech".to_owned(), feed_url.clone()]);
+        let Response::FeedChoices(choices) = backend
+            .request(Request::Action {
+                name: "feed_discover".into(),
+                ids: vec![],
+                feed: None,
+                value: site_payload,
+            })
+            .unwrap()
+        else {
+            panic!("expected choices")
+        };
+        assert_eq!(choices.len(), 2);
+        assert!(choices.contains(&(feed_url, Some("Tech".into()))));
+        assert!(choices.contains(&(format!("http://{addr}/second.xml"), None)));
+        server.join().unwrap();
     }
 
     #[cfg(feature = "inline-images")]

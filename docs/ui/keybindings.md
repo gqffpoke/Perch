@@ -1,6 +1,6 @@
 # 操作と入力
 
-入力・モーダル > 操作モード > ペイン・画面 > グローバル。Normal、Visual、Search、Command、Input、Reader、Dialog、Help。ガイド300ms、タイムアウト1500ms、Escで解除。回数指定なし。キー表記は通常文字の大小を区別する。
+入力・モーダル > 操作モード > ペイン・画面 > グローバル。Normal、Visual、Search、Command、Input、Reader、Dialog、Help。[ガイド](reader-workflow.md#ガイドと対象)は既定300ms、タイムアウト10秒、Escで解除。回数指定なし。キー表記は通常文字の大小を区別する。
 
 | キー | 操作（記載順） |
 |---|---|
@@ -10,14 +10,14 @@
 | Tab / Shift+Tab、1 / 2 / 3 | ペイン順移動、フィード・記事・プレビュー |
 | ? / F1、:、Ctrl+P、/、Ctrl+F、, | ヘルプ、コマンド、パレット、範囲検索、全体検索、設定 |
 | u / Ctrl+R、Ctrl+L | Undo / Redo、再描画 |
-| Esc / q / Ctrl+C | 解除・戻る、閉じる、処理中断。メイン通常時qとCtrl+Cは終了 |
+| Esc / q / Ctrl+C | 解除・戻る、閉じる、処理中断。メイン通常時qと待機中Ctrl+Cは既定で終了確認 |
 | Enter、o / O | 全画面、ブラウザ、ブラウザ＋次へ。起動要求失敗時は既読化なし |
 | m / M、*、b / B、x / X、i | 既読切替・既読次へ、Star、後読切替・追加次へ、非表示切替・非表示既読次へ、詳細 |
 | n / N、] / [、} / { | 未読記事・未読フィード・更新未確認の順逆移動 |
 | Space、v、Ctrl+A | 個別、範囲、一覧全選択。画面外も含む |
 | ar au ao af aA aa | 一覧既読・未読、基準より古い記事、フィード既読、全既読、全選択 |
 | gu gs gl gh gn gd gr | 未読、Starred、Read Later、Hidden、通知、診断、ルール |
-| fa fe fd fp fm fn fr fi fs ff f* | 追加、編集、解除、停止再開、移動、フォルダ作成、改名、情報、設定、検索、ピン |
+| fa fe fd fp fm fr fi fs ff f* | 追加、編集、解除またはフォルダー削除、停止再開、移動、改名、情報、設定、検索、ピン |
 | rr ra rd rf re rc、R、F5 | 現在・全件・期限・強制・失敗再試行・取消、一覧再構築、現在の更新 |
 | sf sp su ss st sn sr | 取得・公開・更新日時、スコア、タイトル、フィード、順序反転 |
 | zf zp zz zl zc zu zs zh z= z+ z- | 左・右切替、最大化、レイアウト、密度、未読0、状態・ガイド、リセット、拡縮 |

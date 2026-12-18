@@ -174,15 +174,13 @@ fn settings_case(binary: &Path) {
     passive(&mut reader, Duration::from_millis(850));
     assert_second(&mut reader, &profile, false);
 
-    // Exercise the actual Settings panel and its confirmation path. The
+    // Exercise the actual Settings panel and its Enter-to-save path. The
     // observer below must see the committed setting, not just the file edit.
     reader.send(",");
     reader.expect("Active configuration generation");
     reader.send("e");
     reader.expect("Setting (path=value)");
     reader.send("ui.articles.auto_mark_read=true\r");
-    reader.expect("Save setting?");
-    reader.send("y");
     reader.expect("Settings reloaded");
     let file = fs::read_to_string(profile.root.path().join("config/config.toml")).unwrap();
     let saved: toml::Value = toml::from_str(&file).unwrap();

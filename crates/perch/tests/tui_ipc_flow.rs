@@ -305,7 +305,12 @@ impl Reader {
             child,
             terminal: pair.master,
             frames,
-            parser: vt100::Parser::new_with_callbacks(ROWS, COLS, 0, Input(input)),
+            parser: vt100::Parser::new_with_callbacks(
+                std::num::NonZeroU16::new(ROWS).unwrap(),
+                std::num::NonZeroU16::new(COLS).unwrap(),
+                0,
+                Input(input),
+            ),
             #[cfg(unix)]
             original_mode,
         }
@@ -354,7 +359,10 @@ impl Reader {
     }
 
     fn resize(&mut self, rows: u16, cols: u16) {
-        self.parser.screen_mut().set_size(rows, cols);
+        self.parser.screen_mut().set_size(
+            std::num::NonZeroU16::new(rows).unwrap(),
+            std::num::NonZeroU16::new(cols).unwrap(),
+        );
         self.terminal
             .resize(PtySize {
                 rows,
@@ -386,7 +394,7 @@ impl Reader {
     }
 
     fn quit(mut self) {
-        self.send("q");
+        self.send("qy");
         self.wait_exit(0);
         // ConPTY may deliver its final screen restoration after process exit.
         let start = Instant::now();
@@ -607,7 +615,8 @@ fn frozen_unseen_pages_exclude_new_arrivals_from_bulk_until_rebuilt() {
         .map(|i| Entry {
             external_id: Some(format!("deep-{i}")),
             url: format!("https://example.invalid/deep/{i}"),
-            title: format!("Archive story {i:03}"),
+            // Sort below "A pocket atlas of trees" even before the revision.
+            title: format!("{i:03} Archive story"),
             published: Some(1_690_000_000_000 + i * 1000),
             body: "An article that used to be on an unopened page.".into(),
             ..Entry::default()
@@ -626,6 +635,18 @@ fn frozen_unseen_pages_exclude_new_arrivals_from_bulk_until_rebuilt() {
     let alternate = deliveries.iter().find(|e| e.feed_id == mirror).unwrap();
     store.choose_source(original.id).unwrap();
     let alt_id = alternate.id.to_string();
+    // The revision must target the last row of the original descending title snapshot.
+    let order = store
+        .query_ids(
+            &perch_storage::SearchOptions {
+                sort: "title".into(),
+                unread: true,
+                ..Default::default()
+            },
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(order.last(), Some(&ids[0]));
     drop(store);
 
     let mut reader = Reader::start(&profile, &[]);
@@ -1272,24 +1293,24 @@ fn subscription_diagnostics_can_be_edited_and_inherited_from_the_tui() {
     reader.send("stale_after=\"2h\"\r");
     wait_setting(&mut reader, "stale_after", Some(serde_json::json!("2h")));
     reader.send("fs");
-    reader.expect("Subscription settings");
+    reader.expect("Subscription settings · e Edit");
     reader.expect("stale_after: \"2h\" (feed)");
     reader.send("e");
     reader.expect("Feed setting (");
     reader.send("surge_threshold=17\r");
     wait_setting(&mut reader, "surge_threshold", Some(serde_json::json!(17)));
     reader.send("fs");
-    reader.expect("Subscription settings");
+    reader.expect("Subscription settings · e Edit");
     reader.send("e");
     reader.expect("Feed setting (");
     reader.send("stale_after=inherit\r");
     wait_setting(&mut reader, "stale_after", None);
     reader.send("fs");
-    reader.expect("Subscription settings");
+    reader.expect("Subscription settings · e Edit");
     reader.expect("stale_after: \"30d\" (inherited)");
     reader.send("q");
     reader.wait_screen("subscription settings closed", |screen| {
-        !screen.contains("Subscription settings")
+        !screen.contains("Subscription settings · e Edit")
     });
     reader.quit();
 }

@@ -19,9 +19,11 @@
 | schema_version、extends | Snapshot の版・継承。継承解決後の設定に extends は含まない | 構文・未知キー・循環・上書き・出所の試験 |
 | general.offline | Engine の取得可否、予約、明示画像、TUI状態表示 | 制限を強める候補はネットワークを安全側で止め、世代公開まで旧有効値と区別。予約済み・取得中の結果も世代と許可を再確認する |
 | general.remember_ui | UI 状態の保存と復元 | 保存先と有効／無効、破損、読取専用、プロファイル間境界を実行入口で検証する |
-| ui.theme、ui.icons | TUI render::Look、組込・カスタムテーマ、アイコンの種類 | オプション世代と同時に反映。配色や幅は端末差あり |
+| ui.theme、ui.icons | TUI render::Look、組込・カスタムテーマ、アイコンの種類（subdued・border・preview_metadata・preview_continuation・code_fence・table_header の専用指定・共通指定・継承解決を含む） | オプション世代と同時に反映。配色や幅は端末差あり |
+| ui.confirm_quit | TUI 終了確認ダイアログの要否（既定 true） | 次回の終了要求から適用。連打抑止・更新中案内を含め自動試験 |
+| ui.keybindings.guide_delay、timeout | TUI マルチキーコンボのガイド遅延（既定 300ms）とタイムアウト（既定 10s、0で無期限） | 正の timeout では guide_delay < timeout を検証。コンボ開始時に固定し次のコンボから反映 |
 | ui.layout.mode、sidebar_width、preview_width | TUI View のレイアウトとペイン幅 | 比率／固定列。幅変更とリサイズの自動試験 |
-| ui.articles.density、sort、order | 行密度、初期一覧の並び順 | 新規一覧と現在の安定スナップショットのどちらに適用されるか区別する |
+| ui.articles.density、feed_max_width、sort、order | 行密度、フィード列の最大表示幅（既定 16、0で非表示）、初期一覧の並び順（既定 published 降順） | 新規一覧と現在の安定スナップショットのどちらに適用されるか区別する。狭幅での単調省略と単一フィード省略を検証 |
 | ui.articles.auto_mark_read、auto_mark_read_delay | TUIの選択期限とWriterの設定世代。真偽値と期間文字列。既定・境界・無効時の検証は[設定仕様](../design/configuration.md) | 未指定の旧設定、継承、無効化・再有効化・時間変更、別設定の変更、不正候補の拒否を区別。TUIとIPCで有効値を照合する |
 | ui.sidebar.hide_empty | アダプタの未読集計と TUI のフィード表示 | ピン留めを含む。集計完了までの暫定表示は別 |
 | ui.datetime.timezone、article_list、article_detail | TUI 絶対日時、検索の日付境界、静音時間 | 有効なIANA名、日時フォーマット、日跨ぎのテスト。CLI JSONの機械表現と別 |

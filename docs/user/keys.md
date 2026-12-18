@@ -79,7 +79,6 @@ See [the user guide](README.md#daily-reading) for selection, prompts and pointer
 | `fd` | `feed_remove` |
 | `fp` | `feed_pause` |
 | `fm` | `feed_move` |
-| `fn` | `folder_add` |
 | `fr` | `folder_rename` |
 | `fi` | `feed_info` |
 | `fs` | `feed_settings` |

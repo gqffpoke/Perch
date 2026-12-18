@@ -62,25 +62,44 @@ class Handler(BaseHTTPRequestHandler):
 
     def feed(self, scope):
         host = self.server.base
-        sample = ("南の図書館 Ｃ＃ ﾊﾟ e\u0301 👩‍💻 \u6f22字",
-                  "かな・カナ・漢字　折り返し確認",
-                  "画像・複数ページ・選択の確認")
+        sample = (
+            ("南の図書館 Ｃ＃ ﾊﾟ e\u0301 👩‍💻 \u6f22字", "Mon, 01 Dec 2025 09:00:00 +0000"),
+            ("かな・カナ・漢字　折り返し確認（長いタイトルの複数行表示と日時1行省略の目視確認用サンプル）",
+             "Mon, 01 Dec 2025 08:30:00 +0000"),
+            ("画像・複数ページ・選択の確認", None),
+        )
         rows = [
-            (f"desktop-{scope}-{i}", title, f"{host}/article?id={i}")
-            for i, title in enumerate(sample, 1)
+            (f"desktop-{scope}-{i}", title, f"{host}/article?id={i}", pub_date)
+            for i, (title, pub_date) in enumerate(sample, 1)
         ]
         if self.server.generation and scope == "public":
             rows.append((f"desktop-alert-{self.server.generation}",
                          f"通知フィクスチャ {self.server.generation}",
-                         f"{host}/article?id=alert-{self.server.generation}"))
+                         f"{host}/article?id=alert-{self.server.generation}",
+                         None))
         body = (f"<p>Ｃａｆｅ\u0301と京都。全角・半角・結合文字 👩‍💻。</p>"
                 f'<p><a href="{host}/article?id=11">ローカルリンク</a></p>'
                 f'<p><img src="{host}/sample.png" alt="緑と橙の画像"></p>'
+                "<h1>ADR 007 見出し表示</h1>"
+                "<h2>引用・リスト・コード・表の確認</h2>"
+                "<blockquote><p>引用ブロックの左罫線と折り返し表示を確認する。</p></blockquote>"
+                "<ul><li>箇条書き項目 1<ul><li>入れ子項目 1-1</li></ul></li>"
+                "<li><code>inline_code()</code> を含む項目 2</li></ul>"
+                '<pre><code class="language-rust">'
+                "fn sample() -&gt; &amp;'static str {\n"
+                '    "rounded-code-block"\n'
+                "}\n</code></pre>"
+                "<table><thead><tr><th>項目</th><th>状態</th><th>リンク</th></tr></thead>"
+                f'<tbody><tr><td>配色と罫線</td><td>OK</td><td><a href="{host}/article?id=12">表内リンク</a></td></tr>'
+                "<tr><td>折り返し</td><td>長めの日本語セルと ASCII 1234567890 の混在表示</td>"
+                f'<td><a href="{host}/article?id=13">詳細</a></td></tr></tbody></table>'
                 + "".join(f"<p>Reader line {n} 試験用。</p>" for n in range(30)))
         articles = "".join(
             f'<item><guid isPermaLink="false">{guid}</guid><title>{escape(title)}</title>'
-            f"<link>{link}</link><description>{escape(body)}</description></item>"
-            for guid, title, link in rows
+            f"<link>{link}</link>"
+            + (f"<pubDate>{pub_date}</pubDate>" if pub_date else "")
+            + f"<description>{escape(body)}</description></item>"
+            for guid, title, link, pub_date in rows
         )
         self.reply(
             "<?xml version='1.0' encoding='UTF-8'?>"

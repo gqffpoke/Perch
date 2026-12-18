@@ -266,6 +266,7 @@ impl Store {
                 tx.commit()?;
                 mark("sqlite_migration_complete");
             }
+            if db.prepare("SELECT 1 FROM folders WHERE NOT EXISTS (SELECT 1 FROM feeds WHERE folder_id=folders.id) AND NOT EXISTS (SELECT 1 FROM folders child WHERE child.parent_id=folders.id)")?.exists([])? { let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;feeds::prune_folders(&tx)?;tx.commit()?;}
         }
         let signal = Signal::default();
         let check = signal.clone();

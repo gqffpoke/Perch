@@ -15,6 +15,7 @@ syntax-highlighting = ["dep:syntect"]
 inline-images = ["dep:image", "dep:ratatui-image"]
 
 [dependencies]
+strsim.workspace = true
 perch-core.workspace = true
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"

@@ -101,7 +101,9 @@ fn crash_mid_write_and_restart() -> Result<()> {
         let s = Store::open(&path)?;
         s.atomic(|db| -> Result<()> {
             db.change(&[1], &Change::Read(true), 123)?;
-            db.add_folder("not committed")?;
+            let mut feed = db.feed(1)?;
+            feed.folder = "not committed".into();
+            db.save_feed(&feed)?;
             std::process::exit(37);
         })?;
         unreachable!();

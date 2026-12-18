@@ -250,7 +250,7 @@ fn published_sort_distinguishes_absent_from_minimum_and_pages_ties() {
         .collect();
     let ids = db.ingest(feed, &entries, 100).unwrap().new;
     for ascending in [false, true] {
-        let mut expected = vec![ids[1], ids[4], ids[0], ids[2], ids[3]];
+        let mut expected = vec![ids[0], ids[2], ids[3], ids[1], ids[4]];
         if !ascending {
             expected.reverse();
         }
@@ -1085,4 +1085,35 @@ fn dense_exact_title_probe_does_not_replace_predicate_verification() -> crate::R
     )?;
     assert_eq!(list.ids(0..200, &Default::default())?, want);
     Ok(())
+}
+
+#[test]
+fn mostly_missing_publication_dates_match_full_sort() {
+    let (_dir, db, feed, _) = profile();
+    let entries = (0..700)
+        .map(|i| Entry {
+            published: (i % 5 == 0).then_some(i),
+            ..story(i)
+        })
+        .collect::<Vec<_>>();
+    db.ingest(feed, &entries, 303).unwrap();
+    for ascending in [true, false] {
+        let mut options = SearchOptions {
+            ascending,
+            sort: "published".into(),
+            ..Default::default()
+        };
+        options.limit = None;
+        let all = db.list(&options).unwrap();
+        assert_eq!(all.len(), 700);
+        options.limit = Some(50);
+        assert_eq!(
+            db.list(&options)
+                .unwrap()
+                .iter()
+                .map(|a| a.id)
+                .collect::<Vec<_>>(),
+            all.iter().take(50).map(|a| a.id).collect::<Vec<_>>()
+        );
+    }
 }

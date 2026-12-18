@@ -82,10 +82,23 @@ settings! {
         datetime:DateTime=DateTime::default(),
         /// Terminal pointer input.
         mouse:Mouse=Mouse::default(),
+        /// Ask before exiting the main screen.
+        confirm_quit:bool=true,
+        /// Multi-key shortcut timing.
+        keybindings:Keybindings=Keybindings::default(),
         /// Show the status bar.
         status:bool=true,
         /// Show key hints.
         guide:bool=true
+    }
+}
+settings! {
+    /// Timing of multi-key shortcuts.
+    Keybindings {
+        /// Delay before showing possible continuations. Zero shows them immediately.
+        guide_delay:String="300ms".into(),
+        /// Maximum interval between keys. Zero disables expiration.
+        timeout:String="10s".into()
     }
 }
 settings! {
@@ -104,8 +117,10 @@ settings! {
     Articles {
         /// compact, comfortable, or expanded.
         density:String="compact".into(),
+        /// Maximum feed column width in terminal cells. Zero hides the column.
+        feed_max_width:u16=16,
         /// Default sort field.
-        sort:String="fetched".into(),
+        sort:String="published".into(),
         /// asc or desc.
         order:String="desc".into(),
         /// Mark an unread article as read after the cursor stays on it. Set false to disable this timer.

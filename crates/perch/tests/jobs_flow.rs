@@ -163,7 +163,12 @@ impl Terminal {
         });
         Self {
             child,
-            input: vt100::Parser::new_with_callbacks(38, 120, 0, TerminalInput(input)),
+            input: vt100::Parser::new_with_callbacks(
+                std::num::NonZeroU16::new(38).unwrap(),
+                std::num::NonZeroU16::new(120).unwrap(),
+                0,
+                TerminalInput(input),
+            ),
             frames,
             _master: pty.master,
             spawn_ns,
@@ -196,7 +201,7 @@ impl Terminal {
 
     fn quit(&mut self) -> Duration {
         let start = Instant::now();
-        self.input.callbacks_mut().send("q");
+        self.input.callbacks_mut().send("qy");
         let status = loop {
             self.pump(Duration::from_millis(5));
             if let Some(status) = self.child.try_wait().unwrap() {

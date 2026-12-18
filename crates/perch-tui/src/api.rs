@@ -6,6 +6,10 @@
 pub struct Options {
     /// Do not submit commands that mutate the profile.
     pub read_only: bool,
+    /// Time before the shortcut guide appears after each partial key.
+    pub guide_delay: std::time::Duration,
+    /// Maximum time between keys, or zero to wait indefinitely.
+    pub key_timeout: std::time::Duration,
     /// Validated list dwell interval, or None when automatic reading is off.
     pub auto_mark_read_delay: Option<std::time::Duration>,
     /// Changes only with the effective dwell policy, including off/on cycles.
@@ -30,6 +34,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             read_only: false,
+            guide_delay: std::time::Duration::from_millis(300),
+            key_timeout: std::time::Duration::from_secs(10),
             auto_mark_read_delay: Some(std::time::Duration::from_secs(3)),
             auto_mark_read_epoch: 0,
             config: Default::default(),
@@ -86,6 +92,8 @@ pub struct Row {
 /// If both query and feed ID are provided, combine both filters.
 #[derive(Clone, Debug, Default)]
 pub struct Source {
+    /// Direct subscriptions and child folders, including archived branches.
+    pub folder_counts: (i64, i64),
     /// Feed identifier, or none for virtual views.
     pub feed: Option<i64>,
     /// Search expression for this scope.
@@ -255,7 +263,7 @@ pub enum Request {
     /// Names: view (read and acknowledge), read, unread, star, unstar, later, unlater, hide, unhide,
     /// hide_read, confirm, undo, redo, delete, forget, feed_read, all_read,
     /// tag_add/tag_remove (tag), feed_add (URL), feed_edit (name),
-    /// feed_move/folder_add/folder_rename (path), feed_remove, feed_pause,
+    /// feed_discover (URL and profile JSON), feed_move/folder_remove/folder_rename (path), feed_remove, feed_pause,
     /// feed_resume, feed_pin, feed_unpin, feed_info, feed_settings, feed_set (setting=JSON), feed_search
     /// (text), import_preview/import (path), update (current/all/due/force/
     /// retry/cancel), open (article; mark read on browser success), open_url
@@ -294,6 +302,8 @@ pub enum Response {
     Article(Article),
     /// A transient success message.
     Message(String),
+    /// A committed placement. Reveal this feed on the next source refresh.
+    FeedPlaced(i64),
     /// The matching frozen prefix has a complete, globally addressable order.
     BrowseReady {
         /// Token from the first page.
@@ -315,6 +325,8 @@ pub enum Response {
         /// One row per line, plain text.
         lines: Vec<String>,
     },
+    /// Discovered URLs with each archived subscription's previous folder.
+    FeedChoices(Vec<(String, Option<String>)>),
     /// Read-only computation so the user can confirm the exact mutation.
     BulkPreview {
         /// Validity is bound to operation, revision and target in the backend.

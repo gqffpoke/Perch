@@ -76,16 +76,15 @@ fn durable_lifecycle() -> Result<()> {
 fn hierarchy_count_split_and_purge() -> Result<()> {
     let dir = tempdir()?;
     let s = Store::open(dir.path().join("perch.db"))?;
-    let f = s.add_folder("News")?;
-    assert_eq!(f, s.add_folder("Ｎｅｗｓ")?);
     let mut a = feed("https://one.example/feed");
     a.folder = "News/Europe".into();
     a.title = "alpha".into();
     let left = s.add_feed(&a)?;
     let mut b = feed("https://two.example/feed");
-    b.folder = "News/Asia".into();
+    b.folder = "Ｎｅｗｓ/Asia".into();
     b.title = "beta".into();
     let right = s.add_feed(&b)?;
+    assert_eq!(s.feed(right)?.folder, "News/Asia");
     assert!(s.rename_folder("News", "News/Europe/News").is_err());
     s.rename_folder("News", "Saved")?;
     let mut one = article("shared", "alpha prose");
@@ -271,5 +270,87 @@ fn rules_can_be_undone_without_erasing_manual_fields() -> Result<()> {
     assert!(!s.previously_matched_rule(id, "r")?);
     assert_eq!(s.redo()?, 1);
     assert!(s.article(id)?.hidden);
+    Ok(())
+}
+
+#[test]
+fn folder_visibility_tracks_live_descendants() -> Result<()> {
+    let dir = tempdir()?;
+    let s = Store::open(dir.path().join("folders.db"))?;
+    let mut a = feed("https://one.example/feed");
+    a.folder = "Parent/Child".into();
+    a.paused = true;
+    let id = s.add_feed(&a)?;
+    assert_eq!(s.folders()?, ["Parent", "Parent/Child"]);
+    s.remove_feed(id, false)?;
+    assert!(s.folders()?.is_empty());
+    assert_eq!(s.feed(id)?.folder, "Parent/Child");
+    a.folder = "Other".into();
+    assert_eq!(s.add_feed(&a)?, id);
+    assert_eq!(s.folders()?, ["Other"]);
+    assert!(s.rename_folder("Parent", "Gone").is_err());
+    s.remove_feed(id, false)?;
+    a.folder.clear();
+    s.add_feed(&a)?;
+    assert_eq!(s.feed(id)?.folder, "Other");
+    s.remove_feed(id, false)?;
+    s.add_feed_at(&a)?;
+    assert!(s.feed(id)?.folder.is_empty());
+    s.remove_feed(id, true)?;
+    assert!(s.rename_folder("Other", "Gone").is_err());
+    Ok(())
+}
+
+#[test]
+fn folder_collision_in_archived_branch_rolls_back() -> Result<()> {
+    let dir = tempdir()?;
+    let s = Store::open(dir.path().join("collision.db"))?;
+    let mut a = feed("https://example.test/a");
+    a.folder = "Parent/Child".into();
+    let id = s.add_feed(&a)?;
+    let mut b = feed("https://example.test/b");
+    b.folder = "Child".into();
+    let hidden = s.add_feed(&b)?;
+    s.remove_feed(hidden, false)?;
+    assert_eq!(
+        s.folder_counts()?,
+        [("Parent".into(), 0, 1), ("Parent/Child".into(), 1, 0)]
+    );
+    let err = s.remove_folder("Parent", false).unwrap_err();
+    assert!(err.to_string().contains("Rename"), "{err}");
+    assert_eq!(s.feed(id)?.folder, "Parent/Child");
+    assert_eq!(s.feed(hidden)?.folder, "Child");
+    Ok(())
+}
+
+#[test]
+fn writable_open_prunes_legacy_empty_folders_only() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("empty.db");
+    drop(Store::open(&path)?);
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("INSERT INTO folders(name,norm) VALUES ('Old','old');")?;
+    let count = || {
+        db.query_row("SELECT COUNT(*) FROM folders", [], |row| {
+            row.get::<_, i64>(0)
+        })
+    };
+    drop(Store::reader(&path)?);
+    assert_eq!(count()?, 1);
+    drop(Store::open(&path)?);
+    assert_eq!(count()?, 0);
+    Ok(())
+}
+
+#[test]
+fn removing_folder_promotes_same_named_child() -> Result<()> {
+    let dir = tempdir()?;
+    let s = Store::open(dir.path().join("same-name.db"))?;
+    let mut f = feed("https://example.test/nested");
+    f.folder = "News/News".into();
+    let id = s.add_feed(&f)?;
+    s.remove_folder("News", false)?;
+    assert_eq!(s.feed(id)?.folder, "News");
+    assert_eq!(s.folders()?, vec!["News"]);
     Ok(())
 }

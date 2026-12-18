@@ -7,6 +7,7 @@ remember_ui = true
 [ui]
 theme = "terminal"
 icons = "unicode"
+confirm_quit = true
 status = true
 guide = true
 
@@ -17,7 +18,8 @@ preview_width = "40%"
 
 [ui.articles]
 density = "compact"
-sort = "fetched"
+feed_max_width = 16
+sort = "published"
 order = "desc"
 auto_mark_read = true
 auto_mark_read_delay = "3s"
@@ -33,6 +35,10 @@ article_detail = "%Y-%m-%d %H:%M:%S %:z"
 [ui.mouse]
 enabled = true
 scroll_lines = 3
+
+[ui.keybindings]
+guide_delay = "300ms"
+timeout = "10s"
 
 [reader.images]
 protocol = "auto"

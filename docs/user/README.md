@@ -49,9 +49,17 @@ perch --profile demo export subscriptions.opml
 
 **Triage and select.** Use `m` to toggle read, `*` to star, `b` to save for later and `x` to hide. These are independent states. `Space` in the list toggles an article, `v` starts a range, `Ctrl+A` selects the list and `ar` marks the list read. List actions use the membership and order from when the list was built. New arrivals and later sort changes do not expand that set until you rebuild it with `R`. `af` and `aA` are broader feed and global operations. Use `u` / `Ctrl+R` to undo or redo reversible state changes. External effects such as a launched browser cannot be undone. `R` rebuilds the list.
 
+**Commands.** Use Ctrl+P to run the best match or type `:` for an exact command. In command mode, use Down to select a suggestion before pressing Enter. Separate terms with spaces to require all of them, or use `|` for alternatives. These matching rules apply only to commands.
+
+**Subscriptions.** Use `fa` to enter a URL. Press Enter to discover feeds, or Tab to choose an authentication profile first. If authentication is required, Perch keeps the URL and asks for a profile. Choose a feed if prompted, then enter a folder path. When resubscribing, the selected feed’s previous folder is filled in for you. Enter saves the placement, including an empty path for the root. Use Tab to complete a path or Down to select a suggestion. Folders appear automatically when you place a subscription. In Feeds, `fd` asks before unsubscribing or removing a folder. Removing a folder moves its contents to the parent.
+
+**Settings.** Press Enter to validate and save an edit, or Esc to discard it.
+
 **Read before the total is ready.** A new view can show its first verified rows while Perch scans the rest. You can open those articles immediately. When the total is pending, navigation past the available rows waits; range or bulk actions, Select All and jumping to the final row cannot act on unfinished results. A view keeps its established order; new arrivals wait for a rebuild. Esc or Ctrl+C cancels the build. An incomplete result has no final total, even when a prefix remains visible. Use `R` to retry, or narrow the search. For a time-limit error, narrow the search; for a temporary-space error, free temporary space or narrow the search. The build limit protects the live database from a long-held read snapshot and caps the private scratch database. No truncated list is reported as complete.
 
-**Navigate.** `1`, `2`, `3` select panes. Type `gu` for unread, `gs` for starred, `gl` for later, `gh` for hidden, `ge` for updated and `ga` for all. Chords are sequential and case-sensitive. Click to select, double-click to open, and drag a pane border to adjust widths. `F2` toggles mouse capture. `?` opens help; `Ctrl+P` opens the palette. `q` exits from the main view.
+**Navigate.** `1`, `2`, `3` select panes. Type `gu` for unread, `gs` for starred, `gl` for later, `gh` for hidden, `ge` for updated and `ga` for all. Chords are sequential and case-sensitive. Click to select, double-click to open, and drag a pane border to adjust widths. `F2` toggles mouse capture. `?` opens help; `Ctrl+P` opens the palette. In the main view press `q`, then `y` to quit. Enter or Esc cancels. Set `confirm_quit = false` under `[ui]` for immediate exit.
+
+**Shortcuts.** The guide appears after 300 ms and the next key is due within 10 seconds. Esc or Ctrl+C cancels a pending chord. An invalid continuation cancels the chord and consumes the key. Starting a chord cancels automatic read marking until you select an article again. Under `[ui.keybindings]`, set `guide_delay = "0s"` to show hints immediately or `timeout = "0s"` to wait indefinitely. A nonzero timeout must exceed the guide delay.
 
 **Subscriptions and updates.** `fa` adds, `fp` pauses or resumes and `f*` pins. `rd` refreshes due feeds, `rr` the current feed and `ra` all feeds. `re` explicitly retries subscriptions with a recorded failure, excluding unsubscribed feeds. It still respects server retry deadlines. It can retry a paused or retired feed without resuming its scheduled refresh; use `feed resume ID` to resume scheduling. Force update bypasses conditional request validators, not a server's retry limits. Cancel a running update with `rc` or `Ctrl+C`. Unsubscribing normally archives the feed. Permanent removal is separate. If several feeds deliver the same story, use `article show ID --sources` to inspect delivery IDs and `article source ENTRY_ID --separate` to split a mistaken merge.
 
@@ -99,7 +107,7 @@ Use a whole number with a unit, from `"100ms"` through `"10m"` inclusive. For ex
 auto_mark_read = false
 ```
 
-A delay of `"0ms"` is invalid, even with automatic marking off. Disabling it does not disable `Enter`, browser actions or rules. You can also press `,` for Settings, then `e`, enter `ui.articles.auto_mark_read_delay="5s"` or `ui.articles.auto_mark_read=false`, press `Enter` and confirm with `y`.
+A delay of `"0ms"` is invalid, even with automatic marking off. Disabling it does not disable `Enter`, browser actions or rules. You can also press `,` for Settings, then `e`, enter `ui.articles.auto_mark_read_delay="5s"` or `ui.articles.auto_mark_read=false`, and press `Enter` to save.
 
 After a valid [configuration reload](#configuration), turning the feature off cancels a pending wait. Enabling it or changing the delay starts a full new wait for an eligible selection, never an instant mark based on old time. A rejected edit keeps the last valid settings. Reloading unrelated preferences does not restart the timer.
 
@@ -131,11 +139,19 @@ id = "rust-unread"
 name = "Unread Rust"
 query = "title:Rust is:unread"
 group = "Development"
-sort = "fetched"
+# Missing publication dates use first fetch time. Set "fetched" for the previous order.
+sort = "published"
 order = "desc"
 ```
 
 ## Configuration
+
+To set the maximum width of feed names, add `feed_max_width` under `[ui.articles]` in `config.toml`. The default is 16 terminal columns. Set it to 0 to hide feed names. Single-feed views always omit this column.
+
+```toml
+[ui.articles]
+feed_max_width = 16
+```
 
 All configuration files are optional. `perch config init` creates a small starting point. Add `--full` on a new profile for a complete example. Initialization refuses to overwrite existing files. `perch config edit rules` opens a draft in a blocking editor. Configure an editor that waits for the document to close. External edits to the original are detected before saving. A file symlink is preserved and the target file is replaced; a broken symlink is rejected.
 

@@ -109,7 +109,7 @@ fn refresh_representatives(db: &Connection, feed_id: i64) -> Result<()> {
     Ok(())
 }
 
-fn persist(db: &Connection, f: &Feed, insert: bool) -> Result<i64> {
+fn persist(db: &Connection, f: &Feed, insert: bool, explicit_folder: bool) -> Result<i64> {
     let url = subscription_url(&f.url).ok_or(Error::Invalid(
         "A valid, credential-free HTTP(S) address is required",
     ))?;
@@ -129,6 +129,14 @@ fn persist(db: &Connection, f: &Feed, insert: bool) -> Result<i64> {
             .optional()?
     {
         if archived {
+            if explicit_folder || !f.folder.is_empty() {
+                let parent = folder(db, &f.folder, true)?;
+                db.execute(
+                    "UPDATE feeds SET folder_id=? WHERE id=?",
+                    params![parent, id],
+                )?;
+                prune_folders(db)?;
+            }
             db.execute(
                 "UPDATE feeds SET archived=0,paused=0,next_fetch=0 WHERE id=?1",
                 [id],
@@ -170,27 +178,37 @@ fn persist(db: &Connection, f: &Feed, insert: bool) -> Result<i64> {
     }
 }
 
-impl Store {
-    /// Create missing ancestors; equivalent sibling names resolve to their existing ID.
-    ///
-    /// # Errors
-    /// Returns an error for invalid names or a failed transaction.
-    pub fn add_folder(&self, path: &str) -> Result<i64> {
-        let tx = self.write()?;
-        let id = folder(&tx, path, true)?.ok_or(Error::Invalid("A named folder is required"))?;
-        tx.commit()?;
-        Ok(id)
-    }
+// Archived subscriptions retain their placement for later resubscription.
+pub(super) fn prune_folders(db: &Connection) -> Result<()> {
+    // RESTRICT is immediate, so remove children before their parents.
+    while db.execute("DELETE FROM folders WHERE NOT EXISTS (SELECT 1 FROM feeds WHERE folder_id=folders.id) AND NOT EXISTS (SELECT 1 FROM folders child WHERE child.parent_id=folders.id)",[])? !=0 {}
+    Ok(())
+}
 
-    /// List full slash-separated paths including empty folders.
+impl Store {
+    /// List paths with a live subscription in the subtree, including paused feeds.
     ///
     /// # Errors
     /// Returns database read errors.
     pub fn folders(&self) -> Result<Vec<String>> {
         Ok(self
+            .folder_counts()?
+            .into_iter()
+            .map(|(p, _, _)| p)
+            .collect())
+    }
+    /// Return visible paths and direct subscription and child counts, including archived contents.
+    ///
+    /// # Errors
+    /// Returns database read errors.
+    pub fn folder_counts(&self) -> Result<Vec<(String, i64, i64)>> {
+        Ok(self
             .db
-            .prepare("SELECT path FROM folder_paths ORDER BY path")?
-            .query_map([], |r| r.get(0))?
+            .prepare("WITH RECURSIVE visible(id) AS (
+SELECT folder_id FROM feeds WHERE archived=0 AND folder_id IS NOT NULL
+UNION SELECT parent_id FROM folders JOIN visible ON folders.id=visible.id WHERE parent_id IS NOT NULL
+) SELECT path,(SELECT count(*) FROM feeds WHERE folder_id=visible.id),(SELECT count(*) FROM folders WHERE parent_id=visible.id) FROM folder_paths JOIN visible USING(id) ORDER BY path")?
+            .query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -208,6 +226,7 @@ impl Store {
             "UPDATE folders SET parent_id=?1,name=?2,norm=?3 WHERE id=?4",
             params![parent, name, normalize(name), id],
         )?;
+        prune_folders(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -220,6 +239,12 @@ impl Store {
         let tx = self.write()?;
         let id = existing(&tx, path)?;
         let parent: Option<i64> = tx.scalar("SELECT parent_id FROM folders WHERE id=?", [id])?;
+        if tx.prepare("SELECT 1 FROM folders child JOIN folders sibling ON sibling.norm=child.norm AND sibling.parent_id IS ?2 WHERE child.parent_id=?1 AND sibling.id<>?1")?.exists(params![id,parent])?{
+            return Err(Error::Invalid("Folder name conflict, possibly in an archived branch. Rename the conflicting child with 'feed folder rename' first."));
+        }
+        // Vacate the unique sibling slot before reparenting so a child sharing
+        // the deleted folder's own name (e.g. A/A -> A) does not collide with it.
+        tx.execute("UPDATE folders SET norm=char(1)||id WHERE id=?", [id])?;
         tx.execute(
             "UPDATE folders SET parent_id=? WHERE parent_id=?",
             params![parent, id],
@@ -229,6 +254,7 @@ impl Store {
             params![if unfile { None } else { parent }, id],
         )?;
         tx.execute("DELETE FROM folders WHERE id=?", [id])?;
+        prune_folders(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -324,7 +350,19 @@ impl Store {
     /// Returns validation and database errors.
     pub fn add_feed(&self, feed: &Feed) -> Result<i64> {
         let tx = self.write()?;
-        let id = persist(&tx, feed, true)?;
+        let id = persist(&tx, feed, true, false)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Add a subscription with an explicit placement, including the root.
+    /// Existing live subscriptions keep their original placement.
+    ///
+    /// # Errors
+    /// Returns validation or transaction errors without committing folder changes.
+    pub fn add_feed_at(&self, feed: &Feed) -> Result<i64> {
+        let tx = self.write()?;
+        let id = persist(&tx, feed, true, true)?;
         tx.commit()?;
         Ok(id)
     }
@@ -347,7 +385,10 @@ impl Store {
     pub fn save_feed(&self, feed: &Feed) -> Result<()> {
         let tx = self.write()?;
         let old = self.feed(feed.id)?;
-        persist(&tx, feed, false)?;
+        persist(&tx, feed, false, false)?;
+        if old.folder != feed.folder {
+            prune_folders(&tx)?;
+        }
         if ingest::persists(&old) && !ingest::persists(feed) {
             ingest::restrict(&tx, feed.id)?;
         }
@@ -376,6 +417,7 @@ impl Store {
         if tx.execute("DELETE FROM feeds WHERE id=?", [id])? != 1 {
             return Err(Error::Invalid("Unknown feed"));
         }
+        prune_folders(&tx)?;
         for article in affected {
             ingest::represent(&tx, article)?;
         }
@@ -410,7 +452,7 @@ impl Store {
         if current.title == current.url && !feed.title.is_empty() {
             current.title = feed.title.clone();
         }
-        persist(&tx, &current, false)?;
+        persist(&tx, &current, false, false)?;
         tx.execute("INSERT INTO fetch_history(feed_id,at,status,elapsed_ms,bytes,added,updated,reason) VALUES(?,?,?,?,?,?,?,?)",params![feed.id,r.at,r.status,r.elapsed_ms,r.bytes,r.added,r.updated,r.reason])?;
         tx.execute("DELETE FROM fetch_history WHERE feed_id=?1 AND id IN(SELECT id FROM fetch_history WHERE feed_id=?1 ORDER BY id DESC LIMIT -1 OFFSET 50)",[feed.id])?;
         tx.commit()?;

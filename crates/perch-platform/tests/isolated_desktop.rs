@@ -122,7 +122,9 @@ fn private_session() {
         assert_eq!(read_secret(reference).unwrap(), "synthetic-secret-one");
         save_secret(reference, "synthetic-secret-rotated").unwrap();
         assert_eq!(read_secret(reference).unwrap(), "synthetic-secret-rotated");
-        keyring::Entry::new("Perch", "private-perch-probe")
+        let store: std::sync::Arc<keyring_core::CredentialStore> =
+            zbus_secret_service_keyring_store::Store::new().unwrap();
+        keyring_core::Entry::new_in_store(&store, "Perch", "private-perch-probe")
             .unwrap()
             .delete_credential()
             .unwrap();

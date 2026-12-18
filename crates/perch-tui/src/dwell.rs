@@ -131,6 +131,7 @@ impl Ui {
         }
         !self.dwell.unfocused
             && !self.quit
+            && self.prefix.is_empty()
             && !self.options.read_only
             && !self.options.privacy_held
             && self.options.recovery.is_none()

@@ -3,6 +3,30 @@ use std::io;
 use tempfile::tempdir;
 
 #[test]
+fn validate_shortcut_settings() {
+    let dir = tempdir().unwrap();
+    let ui = ConfigSet::load(dir.path()).unwrap().config.ui;
+    assert!(ui.confirm_quit);
+    assert_eq!(ui.keybindings.guide_delay, "300ms");
+    assert_eq!(ui.keybindings.timeout, "10s");
+    for (guide, timeout, valid) in [
+        ("0s", "0s", true),
+        ("1s", "0s", true),
+        ("1s", "2s", true),
+        ("1s", "1s", false),
+        ("3s", "1s", false),
+        ("-1s", "0s", false),
+    ] {
+        fs::write(dir.path().join("config.toml"), format!("[ui]\nconfirm_quit=false\n[ui.keybindings]\nguide_delay='{guide}'\ntimeout='{timeout}'")).unwrap();
+        assert_eq!(
+            ConfigSet::load(dir.path()).is_ok(),
+            valid,
+            "{guide} {timeout}"
+        );
+    }
+}
+
+#[test]
 fn parse_units_exactly() {
     for (value, expected) in [
         ("1ms", 1),
@@ -637,4 +661,23 @@ fn superseding_invalid_bundle_keeps_safety_holds_without_publishing() {
     assert!(!live.current().config.auth["fixture"].store_content);
     assert!(live.current().config.general.offline);
     assert_eq!(live.generation(), old + 1);
+}
+
+#[test]
+fn default_detail_format_is_explicit_only_when_set() {
+    let dir = tempdir().unwrap();
+    let key = "ui.datetime.article_detail";
+    let implicit = ConfigSet::load(dir.path()).unwrap();
+    assert!(!implicit.sources().contains_key(key));
+    fs::write(
+        dir.path().join("config.toml"),
+        format!("{key}='{}'", implicit.config.ui.datetime.article_detail),
+    )
+    .unwrap();
+    let explicit = ConfigSet::load(dir.path()).unwrap();
+    assert!(explicit.sources().contains_key(key));
+    assert_eq!(
+        explicit.config.ui.datetime.article_detail,
+        implicit.config.ui.datetime.article_detail
+    );
 }

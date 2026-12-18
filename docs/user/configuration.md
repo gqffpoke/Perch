@@ -65,13 +65,17 @@ A null default means the setting is absent, not a literal TOML `null`.
 | `ui.articles.auto_mark_read` | `true` | Mark an unread article as read after the cursor stays on it. Set false to disable this timer. |
 | `ui.articles.auto_mark_read_delay` | `"3s"` | Delay from 100ms through 10m inclusive. Use a whole number with ms, s, or m, even when the timer is disabled. |
 | `ui.articles.density` | `"compact"` | compact, comfortable, or expanded. |
+| `ui.articles.feed_max_width` | `16` | Maximum feed column width in terminal cells. Zero hides the column. |
 | `ui.articles.order` | `"desc"` | asc or desc. |
-| `ui.articles.sort` | `"fetched"` | Default sort field. |
+| `ui.articles.sort` | `"published"` | Default sort field. |
+| `ui.confirm_quit` | `true` | Ask before exiting the main screen. |
 | `ui.datetime.article_detail` | `"%Y-%m-%d %H:%M:%S %:z"` | Absolute Chrono format for detailed dates. |
 | `ui.datetime.article_list` | `"%Y-%m-%d %H:%M"` | Absolute Chrono format for rows. |
 | `ui.datetime.timezone` | `"local"` | local, UTC, or an IANA time zone such as Asia/Tokyo. |
 | `ui.guide` | `true` | Show key hints. |
 | `ui.icons` | `"unicode"` | unicode, ascii, or nerd. |
+| `ui.keybindings.guide_delay` | `"300ms"` | Delay before showing possible continuations. Zero shows them immediately. |
+| `ui.keybindings.timeout` | `"10s"` | Maximum interval between keys. Zero disables expiration. |
 | `ui.layout.mode` | `"horizontal"` | horizontal, stacked, two-pane, or single. |
 | `ui.layout.preview_width` | `"40%"` | Preferred preview width, in columns or as a percentage. |
 | `ui.layout.sidebar_width` | `"20%"` | Preferred tree width, in columns or as a percentage. |

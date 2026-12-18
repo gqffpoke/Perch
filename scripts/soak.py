@@ -428,7 +428,7 @@ def exercise(args) -> int:
             try:
                 os.write(master, b"\x1b")
                 time.sleep(0.1)
-                os.write(master, b"q")
+                os.write(master, b"qy")
                 proc.wait(timeout=5)
             except (OSError, subprocess.TimeoutExpired):
                 proc.terminate()

@@ -203,7 +203,12 @@ impl Terminal {
             child,
             master: pair.master,
             frames,
-            parser: vt100::Parser::new_with_callbacks(ROWS, COLS, 0, Input(stdin)),
+            parser: vt100::Parser::new_with_callbacks(
+                std::num::NonZeroU16::new(ROWS).unwrap(),
+                std::num::NonZeroU16::new(COLS).unwrap(),
+                0,
+                Input(stdin),
+            ),
             #[cfg(unix)]
             mode,
         }
@@ -266,7 +271,7 @@ impl Terminal {
     }
     fn quit(mut self) {
         let start = Instant::now();
-        self.send("q");
+        self.send("qy");
         loop {
             self.pump();
             if let Some(status) = self.child.try_wait().unwrap() {

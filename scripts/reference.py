@@ -15,6 +15,7 @@ def cli_docs(binary):
         text = subprocess.check_output([binary, *parts, "--help"], encoding="utf-8",
                                        env={**os.environ, "NO_COLOR": "1"})
         text = "\n".join(line.rstrip() for line in text.splitlines()).strip()
+        text = text.replace("Usage: perch.exe", "Usage: perch")
         name = " ".join(["perch", *parts])
         if parts and "\nOptions:" in text:
             # Global flags inherited from the root are shown once.

@@ -696,7 +696,7 @@ impl Store {
             "" | "fetched" => ("a.fetched", ""),
             "updated" => ("a.updated", ""),
             "score" => ("s.score", ""),
-            "published" => ("rep.published", delivery),
+            "published" => ("coalesce(rep.published,a.fetched)", delivery),
             "title" => ("a.title_key", ""),
             "feed" => ("a.feed_key", ""),
             _ => return Err(Error::Invalid("Unknown sort order")),
@@ -712,11 +712,9 @@ impl Store {
                 args.push(time.into());
                 args.push(id.into());
             } else {
-                // NULL is strictly older than any supplied publication date.
-                // A null-safe tuple reproduces SQLite's native ORDER BY and
-                // distinguishes the whole signed millisecond domain.
-                let cursor_sort = if sort == "rep.published" {
-                    "(rep.published IS NOT NULL), coalesce(rep.published,0)"
+                // Use exactly the same tuple as ORDER BY, including fallback dates.
+                let cursor_sort = if o.sort == "published" {
+                    "coalesce(rep.published,a.fetched),a.fetched"
                 } else {
                     sort
                 };
@@ -896,12 +894,6 @@ impl Store {
             "CROSS JOIN"
         };
         let ranked = sort == "s.score" && !multi && o.limit.is_some();
-        // Published order already has an index across deliveries. For a limited
-        // representative-only page, use SQLite block sorting for timestamp ties
-        // rather than sorting the entire corpus. Cursor scopes use the same
-        // ordering, expressed as a null-safe tuple for keyset filtering.
-        let ordered_publication =
-            o.sort == "published" && !multi && o.before.is_none() && o.limit.is_some();
         // Restrict a subscription/folder before touching article and state rows.
         // Mandatory FTS postings may still be cheaper than a broad scope.
         let feed_first = o.feed_id.is_some() && join.is_empty();
@@ -921,15 +913,6 @@ impl Store {
              CROSS JOIN feed_entries e INDEXED BY source_articles ON e.feed_id=f.id
              CROSS JOIN articles a ON a.id=e.article_id
              CROSS JOIN article_states s ON s.article_id=a.id"
-                    .to_string(),
-                "a.id",
-                "CROSS JOIN",
-            )
-        } else if ordered_publication {
-            (
-                "feed_entries rep INDEXED BY entry_dates
-                    CROSS JOIN articles a ON a.id=rep.article_id AND a.representative=rep.id
-                    CROSS JOIN article_states s ON s.article_id=a.id"
                     .to_string(),
                 "a.id",
                 "CROSS JOIN",
@@ -957,7 +940,11 @@ impl Store {
         } else {
             "0"
         };
-        let sort_join = if ordered_publication { "" } else { sort_join };
+        let secondary = if o.sort == "published" {
+            format!("a.fetched {direction},")
+        } else {
+            String::new()
+        };
         let (delivery, joins) = if compact {
             ("a.representative", String::new())
         } else {
@@ -974,11 +961,54 @@ impl Store {
                 },
             )
         };
-        let sql = format!(
-            "SELECT a.id,{delivery},{cutoff} FROM {source}
+        // COALESCE across two tables prevents an index-ordered scan. For a
+        // bounded unfiltered head, take at most N from each disjoint stream
+        // before merging. Only the missing-date stream needs a fallback sort.
+        let sql = if o.sort == "published"
+            && !multi
+            && o.limit.is_some()
+            && args.len() == 1
+            && join.is_empty()
+            && !where_clause.is_empty()
+        {
+            let stream = |date: &str, condition: &str| {
+                format!(
+                    "SELECT a.id AS aid,{delivery} AS delivery,{cutoff} AS cutoff,
+                 {date} AS effective,a.fetched AS fetched
+                 FROM feed_entries rep INDEXED BY entry_dates
+                 CROSS JOIN articles a ON a.representative=rep.id AND a.id=rep.article_id
+                 CROSS JOIN article_states s ON s.article_id=a.id
+                 {joins} {where_clause} AND rep.published IS {condition} NULL
+                 ORDER BY effective {direction},a.fetched {direction},a.id {direction} LIMIT ?1"
+                )
+            };
+            let dated = stream("rep.published", "NOT");
+            // A sparse missing set is cheaper to sort directly. When many
+            // dates are absent, walk the timeline in result order instead.
+            let missing = if self.db.prepare_cached(
+                "SELECT 1 FROM feed_entries INDEXED BY entry_dates WHERE published IS NULL LIMIT 1 OFFSET 511"
+            )?.exists([])? {
+                format!("SELECT a.id AS aid,{delivery} AS delivery,{cutoff} AS cutoff,
+                    a.fetched AS effective,a.fetched AS fetched
+                    FROM articles a INDEXED BY timeline
+                    CROSS JOIN feed_entries rep ON a.representative=rep.id AND a.id=rep.article_id
+                    CROSS JOIN article_states s ON s.article_id=a.id
+                    {joins} {where_clause} AND rep.published IS NULL
+                    ORDER BY a.fetched {direction},a.id {direction} LIMIT ?1")
+            } else { stream("a.fetched", "") };
+            format!(
+                "WITH dated AS ({dated}), missing AS ({missing})
+                SELECT aid,delivery,cutoff FROM
+                (SELECT * FROM dated UNION ALL SELECT * FROM missing)
+                ORDER BY effective {direction},fetched {direction},aid {direction} LIMIT ?1"
+            )
+        } else {
+            format!(
+                "SELECT a.id,{delivery},{cutoff} FROM {source}
             {joins} {sort_join} {paths} {join} {where_clause}
-            ORDER BY {sort} {direction},{tie} {direction}{order} {limit}"
-        );
+            ORDER BY {sort} {direction},{secondary}{tie} {direction}{order} {limit}"
+            )
+        };
         let mut stmt = self.db.prepare_cached(&sql)?;
         let mut rows = stmt.query(params_from_iter(&args))?;
         let body = if (projection == Projection::Article && o.full)

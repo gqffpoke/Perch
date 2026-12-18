@@ -81,6 +81,11 @@ pub(super) struct Look {
     pub accent: Style,
     pub focus: Style,
     pub subdued: Style,
+    pub border: Style,
+    pub metadata: Style,
+    pub continuation: Style,
+    pub code_fence: Style,
+    pub table_header: Style,
     pub selected: Style,
     pub warning: Style,
     pub search: Style,
@@ -126,6 +131,11 @@ impl Look {
                     "focus" => &mut out.focus,
                     "selected" | "selection" => &mut out.selected,
                     "muted" | "subdued" => &mut out.subdued,
+                    "border" => &mut out.border,
+                    "preview_metadata" => &mut out.metadata,
+                    "preview_continuation" => &mut out.continuation,
+                    "code_fence" => &mut out.code_fence,
+                    "table_header" => &mut out.table_header,
                     "warning" | "error" => &mut out.warning,
                     "search" | "match" | "matches" => &mut out.search,
                     "score" => &mut out.score,
@@ -162,6 +172,24 @@ impl Look {
                         *target = target.add_modifier(m);
                     }
                 }
+            }
+            if (styles.contains_key("subdued") || styles.contains_key("muted"))
+                && !styles.contains_key("preview_metadata")
+            {
+                out.metadata = out.subdued;
+            }
+            if styles.contains_key("border") {
+                if !styles.contains_key("preview_continuation") {
+                    out.continuation = out.border;
+                }
+                if !styles.contains_key("code_fence") {
+                    out.code_fence = out.border;
+                }
+            }
+            if (styles.contains_key("accent") || styles.contains_key("header"))
+                && !styles.contains_key("table_header")
+            {
+                out.table_header = out.accent;
             }
         }
         out
@@ -200,7 +228,21 @@ impl Look {
         self.hidden = Style::new().fg(muted);
         self.accent = Style::new().fg(accent).add_modifier(Modifier::BOLD);
         self.focus = self.accent.add_modifier(Modifier::REVERSED);
-        self.subdued = Style::new().fg(muted);
+        self.subdued = Style::new().fg(match name {
+            "dark" => Color::Rgb(180, 198, 212),
+            "light" => Color::Rgb(65, 73, 80),
+            "default" | "terminal" => Color::Gray,
+            _ => muted,
+        });
+        self.border = Style::new().fg(muted);
+        self.metadata = if name == "monochrome" {
+            self.border.add_modifier(Modifier::DIM)
+        } else {
+            self.border
+        };
+        self.continuation = self.border;
+        self.code_fence = self.border;
+        self.table_header = self.accent;
         self.selected = Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD);
         self.warning = Style::new()
             .fg(if name == "monochrome" {
@@ -219,11 +261,24 @@ impl Look {
             _ => "terminal",
         });
     }
+    /// Tint only explicit RGB backgrounds. Preserve terminal transparency otherwise.
+    pub fn code_style(&self) -> Style {
+        match (self.base.bg, self.accent.fg) {
+            (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(x, y, z))) => {
+                let mix = |a: u8, b: u8| ((u16::from(a) * 7 + u16::from(b)) / 8) as u8;
+                Style::new().bg(Color::Rgb(mix(r, x), mix(g, y), mix(b, z)))
+            }
+            _ => Style::new(),
+        }
+    }
     fn date(&self, ms: i64, long: bool) -> String {
+        self.formatted_date(ms, if long { &self.long } else { &self.short })
+    }
+    fn formatted_date(&self, ms: i64, fmt: &str) -> String {
         let Some(date) = DateTime::<Utc>::from_timestamp_millis(ms) else {
             return "—".into();
         };
-        let fmt = if long { &self.long } else { &self.short };
+
         let format = if chrono::format::StrftimeItems::new(fmt)
             .any(|item| matches!(item, chrono::format::Item::Error))
         {
@@ -433,6 +488,40 @@ fn articles(ui: &mut Ui, f: &mut Frame<'_>) {
     }
     let height = ui.view.step();
     fit(ui.index, &mut ui.view.top, height);
+    let cap = ui
+        .options
+        .config
+        .pointer("/ui/articles/feed_max_width")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(16) as usize;
+    let max_feed = if ui.source.feed.is_some() {
+        0
+    } else {
+        ui.feed_width.min(cap)
+    };
+    let available = usize::from(area.width);
+    let raw_date_width = ui
+        .page
+        .rows
+        .iter()
+        .skip(ui.view.top)
+        .take(height)
+        .map(|r| look.date(oldest(r, &ui.sort), false).width())
+        .max()
+        .unwrap_or(0);
+    let min_title = 22usize;
+    let date_width = if raw_date_width > 0 && available >= min_title + raw_date_width + 2 {
+        raw_date_width
+    } else {
+        0
+    };
+    let feed_width = if raw_date_width > 0 && date_width == 0 {
+        0
+    } else {
+        let used = min_title + if date_width > 0 { date_width + 2 } else { 0 };
+        let room = available.saturating_sub(used);
+        if room >= 3 { max_feed.min(room - 2) } else { 0 }
+    };
     for (i, r) in ui
         .page
         .rows
@@ -481,15 +570,14 @@ fn articles(ui: &mut Ui, f: &mut Frame<'_>) {
             state,
             flag
         );
-        let date = look.date(oldest(r, &ui.sort), false);
-        let feed = clean(&r.feed);
-        if area.width as usize >= date.width() + 22 {
+        if date_width > 0 {
+            let date = look.date(oldest(r, &ui.sort), false);
             text += &date;
-            text.push_str("  ");
+            text += " ".repeat(date_width - date.width() + 2).as_str();
         }
-        if area.width as usize > text.width() + 36 && !feed.is_empty() {
-            text += clip(&feed, 0, 14);
-            text.push_str("  ");
+        if feed_width > 0 {
+            text += &feed_column(&clean(&r.feed), feed_width, look.icons == "ascii");
+            text += "  ";
         }
         let display = clean(&r.title);
         let headline = if display.trim().is_empty() {
@@ -521,7 +609,7 @@ fn articles(ui: &mut Ui, f: &mut Frame<'_>) {
                 f,
                 area,
                 y + 1,
-                format!("    {feed} · score {}   {}", r.score, r.tags.join("  ")),
+                format!("    score {}   {}", r.score, r.tags.join("  ")),
                 look.subdued,
             );
         }
@@ -552,55 +640,144 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
         }
         return;
     };
-    let short = area.height < 9;
-    put(
-        f,
-        area,
-        1,
-        format!(" {}", a.row.title),
-        look.base.add_modifier(Modifier::BOLD),
-    );
-    let mut start = 2;
-    if !short {
-        put(
-            f,
-            area,
-            2,
-            format!(" {}  {}", a.row.feed, a.author),
-            look.accent,
-        );
-        if let Some(t) = a.row.published {
-            put(
-                f,
-                area,
-                3,
-                format!(" Published  {}", look.date(t, true)),
-                look.subdued,
-            );
-            start = 4;
+    use ratatui::widgets::{Scrollbar, ScrollbarState};
+    if area.width < 3 || area.height < 3 {
+        return;
+    }
+    let width = area.width - 2;
+    let mut title = clean(&a.row.title);
+    let mut titles = Vec::new();
+    let limit = area.height.saturating_sub(4).clamp(1, 3);
+    for i in 0..limit {
+        let more = title.width() > width as usize;
+        let last = more && i + 1 == limit;
+        let piece = if last {
+            clip(&title, 0, usize::from(width - 1))
         } else {
-            start = 3;
+            &title[..crate::document::wrap_end(&title, 0, width as usize)]
+        };
+        titles.push(format!("{}{}", piece, if last { "…" } else { "" }));
+        if !more {
+            break;
         }
+        title = title[piece.len()..].trim_start().to_owned();
+    }
+    let padding = u16::from(area.height >= 5);
+    let title_height = titles.len() as u16;
+    let mut start = padding + title_height;
+    f.render_widget(
+        Paragraph::new(titles.into_iter().map(Line::from).collect::<Vec<_>>())
+            .style(look.accent.add_modifier(Modifier::BOLD)),
+        Rect::new(area.x + 1, area.y + padding, width, title_height),
+    );
+    if area.height >= start + 6 {
         put(
             f,
             area,
             start,
-            format!(" Fetched    {}", look.date(a.row.fetched, true)),
+            if a.author.is_empty() {
+                format!(" {}", a.row.feed)
+            } else {
+                format!(" {} · {}", a.row.feed, a.author)
+            },
             look.subdued,
         );
-        start += 2;
+        start += 1;
+        let custom = ui
+            .options
+            .config
+            .pointer("/ui/datetime/article_detail")
+            .is_some();
+        let fetched = look.date(a.row.fetched, true);
+        let date = if custom {
+            if let Some(t) = a.row.published {
+                let published = look.date(t, true);
+                let both = format!("{published} · {fetched}");
+                if both.width() <= width as usize {
+                    both
+                } else {
+                    published
+                }
+            } else {
+                fetched
+            }
+        } else if let Some(t) = a.row.published {
+            let published = look.date(t, true);
+            let p_short = look.formatted_date(t, "%m/%d %H:%M");
+            let f_short = look.formatted_date(a.row.fetched, "%m/%d %H:%M");
+            let p_day = look.formatted_date(t, "%m/%d");
+            let f_day = look.formatted_date(a.row.fetched, "%m/%d");
+            [
+                format!("Published {published} · Fetched {fetched}"),
+                format!("Pub {published} · Fetch {fetched}"),
+                format!("{published} · {fetched}"),
+                format!("{p_short} · {f_short}"),
+                format!("{p_day} · {f_day}"),
+                published,
+                p_short,
+                p_day,
+            ]
+            .into_iter()
+            .find(|v| v.width() <= width as usize)
+            .unwrap_or_default()
+        } else {
+            let f_short = look.formatted_date(a.row.fetched, "%m/%d %H:%M");
+            let f_day = look.formatted_date(a.row.fetched, "%m/%d");
+            [
+                format!("Fetched {fetched}"),
+                format!("Fetch {fetched}"),
+                format!("Fetch {f_short}"),
+                format!("Fetch {f_day}"),
+                f_short,
+                f_day,
+            ]
+            .into_iter()
+            .find(|v| v.width() <= width as usize)
+            .unwrap_or_default()
+        };
+        if !date.is_empty() {
+            put(f, area, start, format!(" {date}"), look.metadata);
+            start += 1;
+        }
+    }
+    if area.height >= start + 4 {
+        f.render_widget(
+            Block::new()
+                .borders(Borders::BOTTOM)
+                .border_style(look.border),
+            Rect::new(area.x + 1, area.y + start, width, 1),
+        );
+        start += 1;
     }
     let body = Rect::new(
         area.x + 1,
         area.y + start,
-        area.width.saturating_sub(2),
+        width,
         area.height.saturating_sub(start),
     );
     ui.view.geo.body = body;
-    let h = usize::from(body.height);
+    let h = body.height as usize;
+    d.top = d.layout.reflow(&d.doc, width.into(), d.top, h);
     d.layout
-        .ensure(&d.doc, body.width.into(), d.top.saturating_add(h + 30));
+        .ensure(&d.doc, width.into(), d.top.saturating_add(h + 30));
     d.top = d.top.min(d.layout.len().saturating_sub(h));
+    if d.layout.len() > h {
+        let total = d.layout.estimate(&d.doc);
+        let mut state = ScrollbarState::new(total - h + 1)
+            .position(d.top)
+            .viewport_content_length(h);
+        f.render_stateful_widget(
+            Scrollbar::default()
+                .begin_symbol(None)
+                .end_symbol(None)
+                .track_symbol(Some("│"))
+                .thumb_symbol("█")
+                .track_style(look.continuation)
+                .thumb_style(look.accent),
+            Rect::new(body.right(), body.y, 1, body.height),
+            &mut state,
+        );
+    }
     if d.layout.len() == 0 {
         put(
             f,
@@ -611,15 +788,18 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
         );
         return;
     }
-    let lines = d.layout.lines(
+    d.layout.draw(
         &d.doc,
-        d.top,
-        h,
-        d.x,
-        (&d.find, look.search),
-        d.selection.map(|(a, b)| (a.min(b), b.max(a))),
+        f,
+        body,
+        crate::document::Viewport {
+            top: d.top,
+            x: d.x,
+            find: &d.find,
+            look,
+            selected: d.selection.map(|(a, b)| (a.min(b), a.max(b))),
+        },
     );
-    f.render_widget(Paragraph::new(lines), body);
 }
 fn status(ui: &Ui, f: &mut Frame<'_>, bar: Rect) {
     let look = &ui.view.look;
@@ -705,19 +885,68 @@ fn status(ui: &Ui, f: &mut Frame<'_>, bar: Rect) {
     } else if let Some((label, _)) = &ui.confirm {
         label.clone()
     } else if ui.show_prefix {
-        ui.bindings()
-            .iter()
-            .filter(|(k, _)| k.starts_with(&ui.prefix))
-            .map(|(k, v)| format!("{k} {}", v.join("; ")))
-            .collect::<Vec<_>>()
-            .join("  ")
+        format!(" {}   ? Help   Esc Cancel", ui.prefix)
     } else if !ui.prefix.is_empty() {
         ui.prefix.clone()
-    } else if ui.detail.reader {
-        " Esc Back   Space Page   J/K Next/Prev   / Find   l Links   I Images   y Copy   ? Help"
-            .into()
     } else {
-        " ? Help   Enter Reader   o Browser   m Read   / Filter   Ctrl+P Commands   R Reload   q Quit".into()
+        let commands: &[&str] = if ui.detail.reader {
+            &[
+                "back",
+                "page_down",
+                "open_next_reader",
+                "open_previous_reader",
+                "help",
+                "palette",
+                "find",
+                "links",
+                "images",
+                "copy_selection_text",
+            ]
+        } else if ui.view.focus == Focus::Feeds {
+            &[
+                "reader",
+                "feed_add",
+                "feed_settings",
+                "help",
+                "palette",
+                "feed_search",
+                "update_current",
+                "quit",
+            ]
+        } else {
+            &[
+                "reader",
+                "open",
+                "toggle_read",
+                "help",
+                "palette",
+                "filter",
+                "reload_list",
+                "quit",
+            ]
+        };
+        let mut line = String::new();
+        for &cmd in commands {
+            if ui.blocked(cmd).is_some() {
+                continue;
+            }
+            if let Some(key) = ui.representative(cmd) {
+                let label = match cmd {
+                    "page_down" => "Page".into(),
+                    "open_next_reader" => "Next".into(),
+                    "open_previous_reader" => "Prev".into(),
+                    "palette" => "Commands".into(),
+                    "reader" if ui.view.focus != Focus::Feeds => "Reader".into(),
+                    "open" => "Browser".into(),
+                    _ => ui.label(cmd),
+                };
+                let item = format!(" {key} {label}  ");
+                if line.width() + item.width() <= usize::from(bar.width) {
+                    line += &item;
+                }
+            }
+        }
+        line
     };
     put(
         f,
@@ -731,6 +960,67 @@ fn status(ui: &Ui, f: &mut Frame<'_>, bar: Rect) {
         },
     );
 }
+// Retain original character boundaries even when lowercasing expands a scalar.
+fn command_line(text: &str, query: &str, highlight: Style) -> Line<'static> {
+    let searchable = text
+        .rsplit_once("   · [")
+        .filter(|(_, suffix)| suffix.ends_with(']'))
+        .map_or(text, |(head, _)| head);
+    let lower = searchable.to_lowercase();
+    let fields: Vec<&str> = lower.split("   · ").collect();
+    let mut matched = vec![false; lower.len()];
+    for group in query.to_lowercase().split('|') {
+        if group.trim().is_empty() || crate::actions::rank_fields(&fields, group).is_none() {
+            continue;
+        }
+        for term in group.split_whitespace() {
+            if let Some(start) = lower.find(term) {
+                matched[start..start + term.len()].fill(true);
+            } else {
+                let mut chars = lower.char_indices();
+                let positions: Option<Vec<_>> = term
+                    .chars()
+                    .map(|c| chars.find(|(_, x)| *x == c).map(|(i, _)| i))
+                    .collect();
+                if let Some(indices) = positions {
+                    for i in indices {
+                        matched[i] = true;
+                    }
+                }
+            }
+        }
+    }
+    let mut line = Line::default();
+    let mut offset = 0;
+    for c in searchable.chars() {
+        let end = offset + c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        let style = if matched[offset..end].contains(&true) {
+            highlight
+        } else {
+            Style::default()
+        };
+        line.push_span(Span::styled(c.to_string(), style));
+        offset = end;
+    }
+    if searchable.len() < text.len() {
+        line.push_span(Span::raw(text[searchable.len()..].to_owned()));
+    }
+    line
+}
+
+#[test]
+fn command_matches_respect_groups_and_original_unicode() {
+    let style = Style::new().add_modifier(Modifier::UNDERLINED);
+    let line = command_line("İstanbul · Mark read", "İST mrk | read absent", style);
+    let marked: String = line
+        .spans
+        .iter()
+        .filter(|s| s.style == style)
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(marked, "İstMrk");
+}
+
 fn modal(ui: &Ui, f: &mut Frame<'_>) {
     let g = ui.view.geo.content;
     let l = &ui.view.look;
@@ -760,7 +1050,7 @@ fn modal(ui: &Ui, f: &mut Frame<'_>) {
             "feed_settings" => " · e Edit · m Apply proposed move",
             "notifications" => " · Enter Read",
             "backups" => " · c Create   r Restore",
-            "feed_search" | "feed_add" => " · Enter Choose",
+            "feed_search" | "feed_add" | "feed_discover" => " · Enter Choose",
             _ => "",
         })
     } else {
@@ -788,17 +1078,45 @@ fn modal(ui: &Ui, f: &mut Frame<'_>) {
     let count = inside.height.saturating_sub(start) as usize;
     let top = i.saturating_add(1).saturating_sub(count);
     for (n, s) in lines.iter().enumerate().skip(top).take(count) {
-        put(
-            f,
-            inside,
-            start + (n - top) as u16,
-            clip(
-                s,
-                ui.panel.as_ref().map_or(0, |p| p.scroll),
-                inside.width.into(),
-            ),
-            if n == i { l.selected } else { l.base },
+        let style = if n == i
+            && ui.prompt.as_ref().is_none_or(|p| {
+                p.explicit
+                    || !matches!(
+                        p.command.as_str(),
+                        "feed_move" | "feed_folder" | "feed_auth" | "command"
+                    )
+            }) {
+            l.selected
+        } else {
+            l.base
+        };
+        let y = start + (n - top) as u16;
+        let visible = clip(
+            s,
+            ui.panel.as_ref().map_or(0, |p| p.scroll),
+            inside.width.into(),
         );
+        if let Some(p) = ui.prompt.as_ref().filter(|p| {
+            matches!(p.command.as_str(), "command" | "palette") && !p.editor.value.is_empty()
+        }) {
+            let query = if p.command == "command"
+                && let Some((head, _)) = p.editor.value.trim().split_once(' ')
+                && s.split_whitespace()
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(head))
+            {
+                head
+            } else {
+                p.editor.value.as_str()
+            };
+            let line = command_line(&clean(visible), query, l.search);
+            f.render_widget(
+                Paragraph::new(line).style(style),
+                Rect::new(inside.x, inside.y + y, inside.width, 1),
+            );
+        } else {
+            put(f, inside, y, visible, style);
+        }
     }
 }
 pub(super) fn render(ui: &mut Ui, f: &mut Frame<'_>) {
@@ -823,14 +1141,14 @@ pub(super) fn render(ui: &mut Ui, f: &mut Frame<'_>) {
         if x > 0 && x < area.right() {
             let divider = Rect::new(x, content.y, 1, content.height);
             f.render_widget(
-                Block::new().borders(Borders::LEFT).border_style(l.subdued),
+                Block::new().borders(Borders::LEFT).border_style(l.border),
                 divider,
             );
         }
     }
     if g.preview.y > g.articles.y && !g.articles.is_empty() {
         f.render_widget(
-            Block::new().borders(Borders::TOP).border_style(l.subdued),
+            Block::new().borders(Borders::TOP).border_style(l.border),
             Rect::new(g.articles.x, g.articles.bottom(), g.articles.width, 1),
         );
     }
@@ -838,6 +1156,9 @@ pub(super) fn render(ui: &mut Ui, f: &mut Frame<'_>) {
     articles(ui, f);
     detail(ui, f);
     status(ui, f, bar);
+    if ui.show_prefix && ui.prompt.is_none() && ui.panel.is_none() && ui.confirm.is_none() {
+        prefix_guide(ui, f, content);
+    }
     modal(ui, f);
     #[cfg(feature = "inline-images")]
     if let Some(image) = &ui.image
@@ -855,5 +1176,97 @@ pub(super) fn render(ui: &mut Ui, f: &mut Frame<'_>) {
                 ui.view.look.accent,
             );
         }
+    }
+}
+
+fn feed_column(feed: &str, width: usize, ascii: bool) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let mut value = if feed.width() > width {
+        format!(
+            "{}{}",
+            clip(feed, 0, width - 1),
+            if ascii { "." } else { "…" }
+        )
+    } else {
+        feed.to_owned()
+    };
+    value.push_str(&" ".repeat(width.saturating_sub(value.width())));
+    value
+}
+#[test]
+fn feed_column_pads_by_terminal_cells() {
+    assert_eq!(feed_column("長い名前", 4, false), "長… ");
+    assert_eq!(feed_column("RSS", 4, false), "RSS ");
+    assert_eq!(feed_column("長い", 1, true), ".");
+    assert_eq!(feed_column("RSS", 0, false), "");
+}
+
+fn prefix_guide(ui: &Ui, f: &mut Frame<'_>, content: Rect) {
+    let width = usize::from(content.width);
+    let height = usize::from(content.height / 2);
+    if width == 0 || height == 0 {
+        return;
+    }
+    let items: Vec<_> = ui
+        .bindings()
+        .iter()
+        .filter(|(k, v)| {
+            k.starts_with(&ui.prefix) && v.first().is_some_and(|c| ui.blocked(c).is_none())
+        })
+        .map(|(k, v)| {
+            let label = v
+                .iter()
+                .map(|cmd| ui.label(cmd))
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!(" {k} {label}")
+        })
+        .collect();
+    let cell = items
+        .iter()
+        .map(|s| s.width() + 2)
+        .max()
+        .unwrap_or(width)
+        .min(width);
+    let cols = width / cell;
+    let rows = items.len().div_ceil(cols).min(height);
+    let overflow = items.len() > rows * cols;
+    let visible = rows * cols - usize::from(overflow);
+    let area = Rect::new(
+        content.x,
+        content.bottom() - rows as u16,
+        content.width,
+        rows as u16,
+    );
+    f.render_widget(Clear, area);
+    for (i, s) in items.iter().take(visible).enumerate() {
+        put(
+            f,
+            Rect::new(
+                area.x + ((i % cols) * cell) as u16,
+                area.y,
+                cell as u16,
+                area.height,
+            ),
+            (i / cols) as u16,
+            s.as_str(),
+            ui.view.look.base,
+        );
+    }
+    if overflow {
+        put(
+            f,
+            Rect::new(
+                area.x + ((cols - 1) * cell) as u16,
+                area.y,
+                cell as u16,
+                area.height,
+            ),
+            area.height - 1,
+            format!(" +{} · ? Help", items.len() - visible),
+            ui.view.look.accent,
+        );
     }
 }

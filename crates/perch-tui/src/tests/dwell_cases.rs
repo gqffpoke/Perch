@@ -37,6 +37,33 @@ fn pointer(ui: &mut Ui, kind: MouseEventKind, index: u16) {
 }
 
 #[test]
+fn pointer_click_cancels_shortcut_and_selects_but_hover_keeps_it() {
+    let mut ui = fixture();
+    paint(&mut ui, 120, 40);
+    chars(&mut ui, "a");
+    pointer(&mut ui, MouseEventKind::Moved, 2);
+    assert_eq!(ui.prefix, "a");
+    pointer(&mut ui, MouseEventKind::Down(MouseButton::Left), 2);
+    assert!(ui.prefix.is_empty());
+    assert_eq!(ui.index, 2);
+}
+
+#[test]
+fn prefix_cancels_dwell_until_reselection() {
+    let mut ui = fixture();
+    ui.page.snapshot = Some(77);
+    chars(&mut ui, "j");
+    assert!(ui.dwell_deadline().is_some());
+    chars(&mut ui, "a");
+    assert!(!ui.prefix.is_empty());
+    no_timer(&mut ui);
+    ui.key(KeyCode::Esc.into());
+    no_timer(&mut ui);
+    chars(&mut ui, "j");
+    assert!(ui.dwell_deadline().is_some());
+}
+
+#[test]
 fn exactly_once_at_deadline_without_input_or_speculative_read() {
     let mut ui = fixture();
     assert_eq!(
@@ -331,7 +358,8 @@ fn metadata_and_view_updates_keep_the_deadline_but_changed_identity_cancels() {
         chars(&mut ui, "j");
         let due = ui.dwell_deadline().unwrap();
         apply_event(&mut ui, Event::Resize(80, 20), None);
-        chars(&mut ui, "zp");
+        // Exercise layout changes independently of entering a shortcut prefix.
+        ui.invoke("preview_toggle");
         assert!(!ui.view.preview);
         ui.accept(work(
             Job {

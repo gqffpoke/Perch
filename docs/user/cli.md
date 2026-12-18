@@ -185,7 +185,6 @@ Usage: perch feed folder [OPTIONS] <COMMAND>
 
 Commands:
   list
-  add
   rename
   remove
   help    Print this message or the help of the given subcommand(s)
@@ -195,15 +194,6 @@ Commands:
 
 ```text
 Usage: perch feed folder list [OPTIONS]
-```
-
-## `perch feed folder add`
-
-```text
-Usage: perch feed folder add [OPTIONS] <PATH>
-
-Arguments:
-  <PATH>
 ```
 
 ## `perch feed folder rename`

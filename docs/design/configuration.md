@@ -6,7 +6,7 @@ CLI一時指定、フィード差分、プロファイル固有、明示継承�
 
 | 設定 | 内容 |
 |---|---|
-| config.toml | general、ui.layout/articles/sidebar/datetime/mouse、reader.images/code、refresh、network.proxy/tls、storage、search、notifications、backup、cache、browser、external、logging、commands.aliases |
+| config.toml | general、ui.keybindings/layout/articles/sidebar/datetime/mouse、reader.images/code、refresh、network.proxy/tls、storage、search、notifications、backup、cache、browser、external、logging、commands.aliases |
 | keymap.toml | コンテキスト別の差分、unbind、引数付きコマンド、順次実行する配列 |
 | rules.toml | 安定ID、名前、enabled、condition、on、actions。記述順を維持 |
 | searches.toml | 安定ID、名前、query、1段のgroup、sort、order |
@@ -18,11 +18,19 @@ CLI一時指定、フィード差分、プロファイル固有、明示継承�
 schema_version = 1
 [refresh]
 interval = "15m"
+[ui]
+confirm_quit = true
+[ui.keybindings]
+guide_delay = "300ms"
+timeout = "10s"
 [ui.layout]
 mode = "horizontal"
 sidebar_width = "20%"
 preview_width = "40%"
 [ui.articles]
+sort = "published"
+order = "desc"
+feed_max_width = 16
 auto_mark_read = true
 auto_mark_read_delay = "3s"
 [ui.datetime]
@@ -61,3 +69,9 @@ actions = [{type="add_tag", tag="release"}, {type="add_score", value=100}]
 反映時は有効フラグと正規化した待ち時間の変更だけを自動既読の設定変更として扱う。無効化なら保留中の要求を取り消す。有効化・時間変更では適格な選択に新しい待ち時間を最初から適用し、以前の時間は持ち越さない。無関係な設定の反映や不正候補の拒否だけでは計り直さない。手動未読による抑制は設定変更で解除しない。[選択の成立条件](../ui/screens.md)も参照。
 
 serde・tomlで型付き検証、toml_editでコメントを保持。ファイル監視は300ms集約して変更群全体を検証後に切替。未知キーと位置・候補を表示。失敗時は以前の正常値を維持、初回は復旧モードで自動取得・削除・通知等を停止。外部変更競合を検出しリンク先を尊重した安全な置換。設定ファイル自体のスキーマ移行は明示操作。[SQLiteの移行](storage.md#v4からv5への移行と復旧)はこれとは別。JSON Schema、既定例、リファレンスは型定義から生成する。実際の反映と検証範囲は[設定経路の監査](../testing/configuration-audit.md)を参照。
+
+## 操作と表示の設定
+
+[受け入れ仕様](../ui/reader-workflow.md)の既定値は上記の仕様例に従う。confirm_quit は次回の終了要求から適用。guide_delay の 0s は即時、timeout の 0s は無期限。正の timeout では guide_delay がそれ未満であること。時間は次のコンボから適用。feed_max_width は端末表示列の上限で0は非表示。列幅とテーマは再描画時に反映する。
+
+全組み込みテーマで subdued（補助文字）、border（境界線）、preview_metadata（日時）、preview_continuation（本文右端のスクロールバー）、code_fence（コード枠と言語名）、table_header（表見出し）を分ける。専用指定、明示された対応共通指定、継承元の専用指定、既定の順。日時は補助文字より控えめにし、高コントラストでは視認性を優先する。

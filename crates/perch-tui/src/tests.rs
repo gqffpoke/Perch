@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{Focus, Mode};
+use crate::state::{Action, Focus, Mode, Panel};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::sync::atomic::Ordering;
 use unicode_width::UnicodeWidthStr;
@@ -117,13 +117,65 @@ fn stale_results_and_cancelled_work_never_replace_current_selection() {
     assert!(ui.detail.value.is_none());
 }
 #[test]
+fn quit_requires_explicit_consent() {
+    let mut ui = fixture();
+    chars(&mut ui, "qqx");
+    assert!(!ui.quit && ui.confirm.is_some());
+    ui.key(KeyCode::Enter.into());
+    assert!(!ui.quit && ui.confirm.is_none());
+    chars(&mut ui, "qnqY");
+    assert!(ui.quit);
+    assert!(ui.pending.is_empty());
+    let mut ui = fixture();
+    ui.options.config["ui"]["confirm_quit"] = false.into();
+    chars(&mut ui, "q");
+    assert!(ui.quit && ui.confirm.is_none());
+}
+
+#[test]
+fn shortcut_stops_at_quit_and_cancels_on_lost_focus() {
+    let mut ui = fixture();
+    chars(&mut ui, "a");
+    apply_event(&mut ui, Event::FocusLost, None);
+    assert!(ui.prefix.is_empty());
+    ui.invoke_bindings(vec!["quit".into(), "move_next".into()]);
+    assert!(ui.confirm.is_some());
+    assert_eq!(ui.index, 0);
+    ui.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!ui.quit && ui.confirm.is_none());
+    ui.options.config["ui"]["confirm_quit"] = false.into();
+    ui.invoke_bindings(vec!["quit".into(), "move_next".into()]);
+    assert!(ui.quit);
+    assert_eq!(ui.index, 0);
+}
+
+#[test]
+fn guide_policy_is_frozen_until_next_shortcut() {
+    let mut ui = fixture();
+    ui.options.guide_delay = Duration::ZERO;
+    ui.options.key_timeout = Duration::ZERO;
+    chars(&mut ui, "a");
+    assert!(ui.show_prefix);
+    ui.options.key_timeout = Duration::from_secs(1);
+    ui.tick(ui.prefix_at + Duration::from_secs(60));
+    assert!(ui.show_prefix);
+    chars(&mut ui, "q");
+    assert!(ui.prefix.is_empty() && ui.confirm.is_none());
+    chars(&mut ui, "a");
+    ui.tick(ui.prefix_at + Duration::from_secs(1));
+    assert!(ui.prefix.is_empty() && !ui.show_prefix);
+}
+
+#[test]
 fn key_prefix_help_timeout_and_confirmation() {
     let mut ui = fixture();
     chars(&mut ui, "a");
     let era = ui.prefix_at;
     ui.tick(era + Duration::from_millis(320));
     assert!(ui.show_prefix);
-    ui.tick(era + Duration::from_millis(1510));
+    ui.tick(era + Duration::from_millis(9999));
+    assert!(ui.show_prefix);
+    ui.tick(era + Duration::from_secs(10));
     assert!(ui.prefix.is_empty());
     ui.pending.clear();
     chars(&mut ui, "aA");
@@ -419,13 +471,10 @@ fn title_results_do_not_split_words_and_reader_lays_out_progressively() {
 fn candidate_selection_keeps_original_site_and_profile_instead_of_promoting_link() {
     let mut ui = fixture();
     chars(&mut ui, "fahttps://example.org");
-    ui.key(KeyEvent::from(KeyCode::Enter));
-    chars(&mut ui, "News/Rust");
-    ui.key(KeyEvent::from(KeyCode::Enter));
+    ui.key(KeyEvent::from(KeyCode::Tab));
     chars(&mut ui, "public-api");
-    ui.key(KeyEvent::from(KeyCode::Enter));
-    assert!(ui.confirm.is_some());
-    chars(&mut ui, "y");
+    ui.submit();
+    assert!(ui.confirm.is_none());
     finish(
         &mut ui,
         Response::Panel {
@@ -438,7 +487,13 @@ fn candidate_selection_keeps_original_site_and_profile_instead_of_promoting_link
     );
     chars(&mut ui, "j");
     ui.key(KeyEvent::from(KeyCode::Enter));
-    chars(&mut ui, "y");
+    chars(&mut ui, "News/Rust");
+    ui.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(ui.panel.as_ref().unwrap().index, 1);
+    ui.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(ui.prompt.as_ref().unwrap().editor.value, "News/Rust");
+    ui.submit();
+    assert!(ui.confirm.is_none());
     let Request::Action { value, .. } = &ui.pending[0].req else {
         panic!("Subscribe must submit action")
     };
@@ -447,6 +502,7 @@ fn candidate_selection_keeps_original_site_and_profile_instead_of_promoting_link
     assert_eq!(options["auth"], "public-api");
     assert_eq!(options["folder"], "News/Rust");
     assert_eq!(options["candidate"], 2);
+    assert_eq!(options["expected_candidate"], "https://example.org/b");
 }
 #[test]
 fn scope_navigation_reaches_offscreen_unread_results() {
@@ -484,8 +540,45 @@ fn configured_alias_sequence_invokes_ordered_commands() {
     let mut ui = fixture();
     ui.options.config = serde_json::json!({"commands":{"aliases":{"triage":[{"command":"star"},{"command":"move_next"}]}}});
     ui.invoke("triage");
-    assert_eq!(ui.index, 1);
+    assert_eq!(ui.index, 0);
     assert!(matches!(&ui.pending[0].req,Request::Action{name,ids,..} if name=="star"&&ids==&[1]));
+    finish(&mut ui, Response::Changed);
+    assert_eq!(ui.index, 1);
+}
+
+#[test]
+fn failed_or_interrupted_action_cannot_continue_a_binding() {
+    for interrupted in [false, true] {
+        let mut ui = fixture();
+        ui.invoke_bindings(vec!["star".into(), "quit".into()]);
+        let job = ui.pending.pop_front().unwrap();
+        assert!(ui.confirm.is_none());
+        if interrupted {
+            chars(&mut ui, "j");
+        }
+        ui.accept(work(
+            job,
+            if interrupted {
+                Ok(Response::Changed)
+            } else {
+                Err("Rejected".into())
+            },
+        ));
+        assert!(ui.confirm.is_none());
+    }
+}
+
+#[test]
+fn unavailable_alias_and_link_actions_are_not_offered() {
+    let mut ui = fixture();
+    ui.options.config = serde_json::json!({"commands":{"aliases":{"triage":[{"command":"star"},{"command":"move_next"}]}}});
+    ui.view.focus = Focus::Feeds;
+    assert!(ui.blocked("triage").is_some());
+    assert!(ui.blocked("copy_title").is_some());
+    ui.view.focus = Focus::Articles;
+    assert!(ui.blocked("links").is_some());
+    ui.options.read_only = true;
+    assert!(ui.blocked("list_read").is_some());
 }
 
 #[test]
@@ -542,6 +635,8 @@ fn ctrl_c_cancels_running_update_but_quits_when_idle() {
     finish(&mut ui, Response::Message("Cancellation requested.".into()));
     ui.accept(work(Job::default(), Ok(Response::UpdateRunning(false))));
     ui.key(ctrl_c);
+    assert!(!ui.quit && ui.confirm.is_some());
+    chars(&mut ui, "y");
     assert!(ui.quit);
 }
 
@@ -1116,20 +1211,36 @@ fn visual_uses_pane_binding_then_its_override_and_dialog_chord_does_not_leak() {
 }
 
 #[test]
-fn settings_save_discard_cancel_only_writes_after_explicit_save() {
+fn feeds_cannot_modify_background_article() {
+    let mut ui = fixture();
+    ui.view.focus = Focus::Feeds;
+    chars(&mut ui, "m");
+    ui.invoke_bindings(vec!["toggle_read".into(), "quit".into()]);
+    assert!(ui.pending.is_empty() && ui.confirm.is_none());
+}
+
+#[test]
+fn command_search_requires_explicit_execution() {
+    let mut ui = fixture();
+    ui.invoke("command");
+    chars(&mut ui, "raed toggle | xyzxyz");
+    assert!(ui.prompt.as_ref().unwrap().items[0].starts_with("toggle_read"));
+    ui.submit();
+    assert!(ui.prompt.is_some() && ui.pending.is_empty());
+}
+#[test]
+fn setting_enter_saves_and_escape_discards() {
     let mut ui = fixture();
     let edit = r#"ui.layout.mode="stacked""#;
-    ui.invoke(&format!("config_set {edit}"));
-    assert!(ui.confirm.is_some() && ui.pending.is_empty());
-    chars(&mut ui, "n");
-    assert!(ui.confirm.is_none() && ui.pending.is_empty());
-    ui.invoke(&format!("config_set {edit}"));
-    ui.key(KeyEvent::from(KeyCode::Esc));
-    assert!(ui.confirm.is_none());
-    assert_eq!(ui.prompt.as_ref().unwrap().editor.value, edit);
-    assert!(ui.pending.is_empty());
-    ui.key(KeyEvent::from(KeyCode::Enter));
-    chars(&mut ui, "y");
+    for key in [KeyCode::Esc, KeyCode::Enter] {
+        ui.invoke("config_set");
+        chars(&mut ui, edit);
+        ui.key(KeyEvent::from(key));
+        assert!(ui.confirm.is_none() && ui.prompt.is_none());
+        if key == KeyCode::Esc {
+            assert!(ui.pending.is_empty());
+        }
+    }
     assert!(
         matches!(&ui.pending[0].req,Request::Action{name,value,..} if name=="config_set"&&value==edit)
     );
@@ -1209,8 +1320,18 @@ fn progressive_prefix_can_be_read_visually_but_no_mass_change_until_ready() {
     let mut ui = fixture();
     let cancel = initial_prefix(&mut ui, 9, (1..=150).map(row).collect());
     assert_eq!(ui.page.total, None);
-    for keys in ["aa", "ar", "au", "ao", "af", "aA", "G"] {
-        chars(&mut ui, keys);
+    chars(&mut ui, "a");
+    assert!(ui.prefix.is_empty());
+    for cmd in [
+        "select_all",
+        "list_read",
+        "list_unread",
+        "older_read",
+        "feed_read",
+        "all_read",
+        "last",
+    ] {
+        ui.invoke(cmd);
     }
     assert_eq!(ui.selected_count(), 0);
     assert!(ui.pending.is_empty());
@@ -1581,7 +1702,10 @@ fn invalid_replacement_keeps_old_prefix_readable_but_cannot_save_old_id_or_bulk_
     assert_eq!(ui.current().unwrap().id, 1);
     assert_eq!(ui.source.feed, Some(7));
     assert!(!ui.fetching_list && ui.order_unavailable());
-    chars(&mut ui, "araA");
+    chars(&mut ui, "a");
+    assert!(ui.prefix.is_empty());
+    ui.invoke("list_read");
+    ui.invoke("all_read");
     assert!(ui.pending.is_empty());
     ui.save_ui_state();
     assert!(
@@ -1918,9 +2042,7 @@ fn phase5_rejected_setting_keeps_live_layout_and_cannot_replay_confirmation() {
     let id = ui.current().unwrap().id;
     let edit = r#"ui.layout.mode="stacked""#;
     ui.invoke(&format!("config_set {edit}"));
-    chars(&mut ui, "x");
-    assert!(ui.confirm.is_some() && ui.pending.is_empty());
-    chars(&mut ui, "Y");
+
     assert!(ui.confirm.is_none() && ui.prompt.is_none());
     let save = ui.pending.pop_front().unwrap();
     assert!(
@@ -1935,8 +2057,8 @@ fn phase5_rejected_setting_keeps_live_layout_and_cannot_replay_confirmation() {
             .is_some_and(|(text, _, error)| text == "Settings not applied" && *error)
     );
 
-    ui.invoke(&format!("config_set {edit}"));
-    ui.key(KeyEvent::from(KeyCode::Enter)); // [y/N] defaults to no
+    ui.invoke("config_set");
+    ui.key(KeyEvent::from(KeyCode::Esc));
     assert!(ui.confirm.is_none() && ui.pending.is_empty());
     assert_eq!(matches!(ui.view.mode, Mode::Stacked), was_stacked);
 }
@@ -2002,4 +2124,813 @@ fn phase5_search_completion_respects_the_paste_limit_in_utf8_bytes() {
     let editor = &ui.prompt.as_ref().unwrap().editor;
     assert_eq!(editor.value.len(), 65_536);
     assert!(editor.value.ends_with(" title:"));
+}
+
+#[test]
+fn replacing_reader_document_invalidates_old_rows() {
+    let mut ui = fixture();
+    chars(&mut ui, "j");
+    ui.tick(Instant::now() + Duration::from_millis(110));
+    let d = &mut ui.detail;
+    d.doc = document::Document::parse(&article(2), false);
+    d.layout.ensure(&d.doc, 40, 30);
+    finish(
+        &mut ui,
+        Response::Article(Article {
+            body: "new".into(),
+            ..article(2)
+        }),
+    );
+    assert_eq!(ui.detail.layout.len(), 0);
+}
+
+#[test]
+fn reader_widgets_render_and_reflow() {
+    let mut ui = fixture();
+    let a=Article{body:"<h1>Heading</h1><blockquote>Quote</blockquote><ol start='8'><li>Eight</li></ol><pre><code class='language-rust'>let foo = 1;</code></pre><table><tr><th>Key</th><th>Value</th></tr><tr><td>One</td><td>Two</td></tr></table>".into(),..article(1)};
+    ui.detail.doc = document::Document::parse(&a, false);
+    ui.detail.value = Some(a);
+    ui.detail.reader = true;
+    let mut t = Terminal::new(TestBackend::new(80, 40)).unwrap();
+    t.draw(|f| render::render(&mut ui, f)).unwrap();
+    let buf = t.backend().buffer();
+    let text = buf.content().iter().map(|c| c.symbol()).collect::<String>();
+    for token in [
+        "Heading",
+        "━━",
+        "│ Quote",
+        "8. Eight",
+        "╭ rust",
+        "let foo",
+        "╰─",
+        "Key",
+        "Value",
+        "One",
+        "Two",
+    ] {
+        assert!(text.contains(token), "{token}: {text}")
+    }
+    for w in [35, 60, 100] {
+        paint(&mut ui, w, 12);
+        ui.scroll(4);
+        paint(&mut ui, w, 12)
+    }
+}
+
+#[test]
+fn reader_link_words_share_one_destination_and_copy() {
+    let a = Article {
+        body: "<a href='https://example.org'>two words</a>".into(),
+        ..article(1)
+    };
+    let d = document::Document::parse(&a, false);
+    assert_eq!(d.text(), "[two words](https://example.org/)");
+    let mut l = document::Layout::default();
+    l.ensure(&d, 40, 10);
+    assert_eq!(l.link_at(&d, (0, 3), 0), Some(1));
+}
+
+#[test]
+fn reader_click_opens_same_link_but_drag_does_not() {
+    let mut ui = fixture();
+    let a = Article {
+        body: "<blockquote><a href='https://example.org'>two words</a></blockquote>".into(),
+        ..article(1)
+    };
+    ui.detail.doc = document::Document::parse(&a, false);
+    ui.detail.value = Some(a);
+    ui.detail.reader = true;
+    paint(&mut ui, 80, 24);
+    let r = ui.view.geo.body;
+    let mouse = |kind, dx| MouseEvent {
+        kind,
+        column: r.x + dx,
+        row: r.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let up = MouseEventKind::Up(MouseButton::Left);
+    ui.mouse(mouse(down, 2));
+    ui.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 4));
+    ui.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 2));
+    ui.mouse(mouse(up, 2));
+    assert!(ui.pending.is_empty());
+    ui.mouse(mouse(down, 2));
+    ui.mouse(mouse(up, 0));
+    assert!(ui.pending.is_empty());
+    ui.detail.selection = Some(((0, 2), (0, 4)));
+    ui.mouse(mouse(down, 2));
+    ui.mouse(mouse(up, 6));
+    assert!(
+        matches!(&ui.pending.front().map(|j|&j.req),Some(Request::Action{name,value,..}) if name=="open_url"&&value=="https://example.org/")
+    );
+    assert_eq!(ui.detail.selection, Some(((0, 2), (0, 4))));
+}
+
+#[test]
+#[ignore = "opt-in reader measurements with a synthetic document and TestBackend"]
+fn reader_widget_timings() {
+    let section = "<h2>Reader</h2><p>日本語と English <a href='https://example.org/'>リンク</a> 👩‍💻</p><ul><li>first</li><li>second</li></ul><blockquote>quote</blockquote><pre>fn main() {}</pre><table><tr><th>Key</th><th>Value</th></tr><tr><td>1</td><td>長い値</td></tr></table>";
+    let article = Article {
+        body: section.repeat(102400 / section.len()),
+        ..article(1)
+    };
+    let mut ui = fixture();
+    ui.detail.reader = true;
+    ui.detail.value = Some(article.clone());
+    let mut t = Terminal::new(TestBackend::new(100, 32)).unwrap();
+    let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..25 {
+        let start = Instant::now();
+        ui.detail.doc = document::Document::parse(&article, false);
+        ui.detail.layout = Default::default();
+        ui.detail.top = 0;
+        let parsed = start.elapsed();
+        t.draw(|f| render::render(&mut ui, f)).unwrap();
+        let first = start.elapsed();
+        assert!(ui.detail.layout.len() < 100);
+        let scroll = Instant::now();
+        ui.scroll(3);
+        t.draw(|f| render::render(&mut ui, f)).unwrap();
+        let moved = scroll.elapsed();
+        if i >= 5 {
+            for (group, duration) in samples.iter_mut().zip([parsed, first, moved]) {
+                group.push(duration.as_secs_f64() * 1000.);
+            }
+        }
+    }
+    for (name, mut times) in ["parse", "parse+draw", "scroll+draw"]
+        .into_iter()
+        .zip(samples)
+    {
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{name} ({} bytes) p50={:.3} p95={:.3} max={:.3} ms",
+            article.body.len(),
+            times[9],
+            times[18],
+            times[19]
+        );
+    }
+}
+
+#[test]
+fn placement_uses_input_and_back_preserves_url() {
+    let mut ui = fixture();
+    ui.invoke("feed_add");
+    chars(&mut ui, "https://example.test/rss");
+    ui.submit();
+    finish(
+        &mut ui,
+        Response::Panel {
+            title: "Available feeds".into(),
+            lines: vec!["https://example.test/rss".into()],
+        },
+    );
+    ui.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(
+        ui.prompt.as_ref().unwrap().editor.value,
+        "https://example.test/rss"
+    );
+    ui.submit();
+    finish(
+        &mut ui,
+        Response::Panel {
+            title: "Available feeds".into(),
+            lines: vec!["https://example.test/rss".into()],
+        },
+    );
+    chars(&mut ui, "News/Rust/");
+    ui.submit();
+    assert!(ui.confirm.is_none());
+    assert!(
+        matches!(&ui.pending[0].req,Request::Action{name,value,..} if name=="feed_add" && serde_json::from_str::<serde_json::Value>(value).unwrap()["folder"]=="News/Rust")
+    );
+}
+
+#[test]
+fn reader_styles_prefer_specific_over_common() {
+    let mut ui = fixture();
+    ui.options.theme = serde_json::json!({"styles":{"border":{"fg":"red"},"code_fence":{"fg":"blue"},"subdued":{"fg":"green"},"preview_metadata":{"fg":"yellow"}}});
+    let look = crate::render::Look::new(&ui.options);
+    assert_eq!(look.border, look.continuation);
+    assert_ne!(look.code_fence, look.border);
+    assert_ne!(look.metadata, look.subdued);
+}
+
+#[test]
+fn folder_delete_defaults_to_no_and_never_targets_a_background_feed() {
+    let mut ui = fixture();
+    ui.view.focus = Focus::Feeds;
+    ui.tree = vec![Source {
+        title: "Rust".into(),
+        query: "folder:Rust".into(),
+        ..Source::default()
+    }];
+    ui.nav = 0;
+    chars(&mut ui, "fd");
+    let (label, action) = ui.confirm.as_ref().unwrap();
+    assert!(label.contains("Rust"));
+    assert_eq!(action.name, "folder_remove");
+    assert_eq!(action.value, "Rust");
+    ui.key(KeyEvent::from(KeyCode::Enter));
+    assert!(ui.pending.is_empty());
+}
+
+#[test]
+fn prefix_help_consumes_the_pending_sequence() {
+    let mut ui = fixture();
+    ui.options.guide_delay = Duration::ZERO;
+    chars(&mut ui, "f");
+    paint(&mut ui, 40, 12);
+    chars(&mut ui, "?");
+    assert!(ui.prefix.is_empty());
+    assert_eq!(ui.panel.as_ref().unwrap().kind, "help");
+}
+
+#[test]
+fn removal_returns_to_surviving_parent_without_opening_it() {
+    let mut ui = fixture();
+    ui.view.focus = Focus::Feeds;
+    ui.nav = ui.tree.iter().position(|s| s.feed == Some(7)).unwrap();
+    ui.page.sources[0].feed = Some(8);
+    ui.rebuild_tree();
+    assert_eq!(ui.tree[ui.nav].title, "News");
+    assert!(ui.scope_at.is_none());
+    assert!(ui.pending.is_empty());
+}
+
+#[test]
+fn committed_placement_reveals_empty_feed_without_switching_articles() {
+    let mut ui = fixture();
+    let original = ui.current().unwrap().id;
+    ui.action("feed_add", "{}");
+    finish(&mut ui, Response::FeedPlaced(42));
+    ui.view.show_empty = false;
+    ui.collapsed.insert(vec!["New".into()]);
+    ui.collapsed.insert(vec!["New".into(), "Nested".into()]);
+    ui.page.sources.push(Source {
+        feed: Some(42),
+        path: vec!["New".into(), "Nested".into()],
+        title: "New feed".into(),
+        ..Source::default()
+    });
+    ui.rebuild_tree();
+    assert_eq!(ui.source_feed(), Some(42));
+    assert_eq!(ui.current().unwrap().id, original);
+    assert!(ui.scope_at.is_none());
+}
+
+#[test]
+fn editing_subscription_details_focuses_the_original_subscription() {
+    let mut ui = fixture();
+    ui.view.focus = Focus::Articles;
+    ui.panel = Some(Panel {
+        kind: "feed_settings".into(),
+        target: Some(Action {
+            name: "feed_settings".into(),
+            feed: Some(7),
+            ids: vec![],
+            value: String::new(),
+        }),
+        ..Default::default()
+    });
+    chars(&mut ui, "e");
+    assert_eq!(ui.source_feed(), Some(7));
+    assert_eq!(ui.prompt.as_ref().unwrap().command, "feed_set");
+    chars(&mut ui, "stale_after=inherit");
+    ui.submit();
+    assert!(
+        matches!(&ui.pending.pop_front().unwrap().req,Request::Action{name,feed:Some(7),..} if name=="feed_set")
+    );
+    ui.rebuild_tree();
+    chars(&mut ui, "fs");
+    assert!(
+        matches!(&ui.pending.pop_front().unwrap().req,Request::Action{name,feed:Some(7),..} if name=="feed_settings")
+    );
+}
+
+#[test]
+fn palette_merges_simple_aliases_and_keeps_argument_actions() {
+    let mut ui = fixture();
+    ui.options.config = serde_json::json!({"commands":{"aliases":{"favorite":{"command":"star"},"triage":[{"command":"star"},{"command":"move_next"}]}}});
+    ui.invoke("palette");
+    chars(&mut ui, "favorite");
+    let p = ui.prompt.as_ref().unwrap();
+    assert_eq!(p.items.len(), 1);
+    assert!(p.items[0].starts_with("star"));
+    ui.key(KeyEvent::from(KeyCode::Esc));
+    ui.invoke("palette");
+    chars(&mut ui, "triage");
+    assert!(ui.prompt.unwrap().items[0].contains("star → move_next"));
+}
+
+#[test]
+fn custom_shortcuts_and_state_labels_drive_the_footer() {
+    let mut ui = fixture();
+    ui.options.keymap = serde_json::json!({"articles":{"Alt+m":"toggle_read"}});
+    ui.key_tables = keys::Tables::new(&ui.options);
+    ui.page.rows[0].read = true;
+    let mut term = Terminal::new(TestBackend::new(160, 32)).unwrap();
+    term.draw(|f| render::render(&mut ui, f)).unwrap();
+    let cells: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(cells.contains("Alt+m Mark unread"));
+}
+
+#[test]
+fn duplicate_subscription_offers_navigation_before_placement() {
+    let mut ui = fixture();
+    ui.invoke("feed_add https://example.test/rss");
+    assert!(ui.prompt.is_none());
+    finish(
+        &mut ui,
+        Response::Panel {
+            title: "Already subscribed".into(),
+            lines: vec!["42 Example".into()],
+        },
+    );
+    assert_eq!(ui.panel.as_ref().unwrap().kind, "feed_search");
+    assert!(ui.prompt.is_none());
+}
+#[test]
+fn automatic_tree_updates_keep_column_until_reload() {
+    let mut ui = fixture();
+    ui.page.sources.push(Source {
+        feed: Some(98),
+        title: "Example".into(),
+        ..Default::default()
+    });
+    ui.rebuild_tree();
+    let width = ui.feed_width;
+    ui.page.sources.last_mut().unwrap().title = "a".repeat(width + 10);
+    ui.rebuild_tree();
+    assert_eq!(ui.feed_width, width);
+    ui.rebuild();
+    ui.rebuild_tree();
+    assert_eq!(ui.feed_width, width + 10);
+}
+
+#[test]
+fn command_search_combines_description_and_label() {
+    let mut ui = fixture();
+    ui.invoke("palette");
+    chars(&mut ui, "subscribe rss");
+    assert!(
+        ui.prompt
+            .unwrap()
+            .items
+            .iter()
+            .any(|v| v.starts_with("feed_add "))
+    );
+}
+#[test]
+fn short_reader_and_table_link_use_visible_body() {
+    let mut ui = fixture();
+    let a = Article {
+        body:
+            "<table><tr><td><a href='https://example.org'>words</a></td><td>text</td></tr></table>"
+                .into(),
+        ..article(1)
+    };
+    ui.detail.doc = document::Document::parse(&a, false);
+    ui.detail.value = Some(a);
+    ui.detail.reader = true;
+    for h in 6..=10 {
+        paint(&mut ui, 40, h);
+        assert_eq!(
+            ui.view.geo.body.height.min(3),
+            ui.view.geo.content.height.saturating_sub(1).min(3),
+            "height {h}"
+        );
+    }
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| render::render(&mut ui, f)).unwrap();
+    let (column, row) = (0..24)
+        .flat_map(|y| (0..80).map(move |x| (x, y)))
+        .find(|&p| term.backend().buffer()[p].symbol() == "w" && p.1 >= ui.view.geo.body.y)
+        .unwrap();
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        ui.mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        });
+    }
+    assert!(
+        matches!(ui.pending.front().map(|j|&j.req),Some(Request::Action{name,value,..}) if name=="open_url"&&value=="https://example.org/")
+    );
+}
+
+#[test]
+fn footer_shows_reload_and_ignores_multi_step_custom_macro_for_representative() {
+    let mut ui = fixture();
+    ui.options.keymap = serde_json::json!({
+        "articles": {
+            "Alt+r": [{"command": "toggle_read"}, {"command": "move_next"}]
+        }
+    });
+    ui.key_tables = keys::Tables::new(&ui.options);
+    let mut term = Terminal::new(TestBackend::new(160, 32)).unwrap();
+    term.draw(|f| render::render(&mut ui, f)).unwrap();
+    let cells: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(cells.contains("R Reload"), "{cells}");
+    assert!(cells.contains("m Mark read"), "{cells}");
+    assert!(!cells.contains("Alt+r Mark read"), "{cells}");
+}
+
+#[test]
+fn help_lists_conditions_and_reader_overrides() {
+    let mut ui = fixture();
+    ui.invoke("help");
+    let panel = ui.panel.as_ref().unwrap();
+    assert_eq!(panel.kind, "help");
+    assert!(
+        panel
+            .lines
+            .iter()
+            .any(|l| l.contains("toggle_read") && l.contains("Articles, Preview, or Reader"))
+    );
+    assert!(
+        panel
+            .lines
+            .iter()
+            .any(|l| l.contains("open_next_reader") && l.contains("Reader"))
+    );
+}
+
+#[test]
+fn nested_aliases_and_open_url_continuation_respect_focus_and_errors() {
+    let mut ui = fixture();
+    ui.options.config = serde_json::json!({
+        "commands": {
+            "aliases": {
+                "inner": "toggle_read",
+                "outer": "inner",
+                "open_then_next": [{"command": "open"}, {"command": "move_next"}]
+            }
+        }
+    });
+    ui.view.focus = Focus::Feeds;
+    assert_eq!(ui.blocked("outer"), Some("Focus Articles or Preview"));
+    assert!(!ui.invoke_bindings(vec!["outer".into(), "quit".into()]));
+    assert!(ui.confirm.is_none());
+
+    ui.view.focus = Focus::Articles;
+    ui.options.read_only = true;
+    ui.detail.value = Some(article(1));
+    ui.pending.clear();
+    ui.invoke("open_then_next");
+    let first = ui.pending.pop_front().unwrap();
+    assert!(matches!(&first.req, Request::Action { name, .. } if name == "open_url"));
+    ui.accept(work(first, Ok(Response::Idle)));
+    assert_eq!(ui.current().unwrap().id, 2);
+}
+
+#[test]
+fn context_menu_handles_folders_and_never_opens_empty_for_builtins() {
+    let mut ui = fixture();
+    ui.view.focus = Focus::Feeds;
+    ui.nav = 0; // All Unread (built-in)
+    ui.show_context_menu();
+    assert!(ui.panel.is_none());
+    assert!(ui.note.is_some());
+
+    let folder_idx = ui
+        .tree
+        .iter()
+        .position(|s| s.query.starts_with("folder:"))
+        .unwrap();
+    ui.nav = folder_idx;
+    ui.show_context_menu();
+    let panel = ui.panel.as_ref().unwrap();
+    assert_eq!(panel.kind, "context_menu");
+    assert!(panel.lines.iter().any(|l| l.contains("Rename folder")));
+    assert!(panel.lines.iter().any(|l| l.contains("Delete folder")));
+}
+
+#[test]
+fn import_and_rule_previews_commit_directly_without_double_confirmation() {
+    let mut ui = fixture();
+    for (kind, expected_action) in [("import_preview", "import"), ("rule_test", "rule_apply")] {
+        ui.pending.clear();
+        ui.confirm = None;
+        ui.panel = Some(Panel {
+            kind: kind.into(),
+            title: "Preview".into(),
+            value: "data".into(),
+            lines: vec!["1 change".into()],
+            ..Default::default()
+        });
+        ui.key(KeyEvent::from(KeyCode::Enter));
+        assert!(ui.confirm.is_none(), "{kind} must not double-confirm");
+        assert!(
+            matches!(ui.pending.front().map(|j| &j.req), Some(Request::Action { name, .. }) if name == expected_action),
+            "{kind} should dispatch {expected_action}"
+        );
+    }
+}
+
+#[test]
+fn feed_add_handles_single_candidate_restore_duplicate_and_changed_choices() {
+    let mut ui = fixture();
+    ui.action(
+        "feed_discover",
+        r#"{"url":"https://site.test/","auth":null}"#,
+    );
+    finish(
+        &mut ui,
+        Response::Panel {
+            title: "Restore subscription".into(),
+            lines: vec!["OldFolder".into(), "https://site.test/rss.xml".into()],
+        },
+    );
+    let p = ui.prompt.as_ref().unwrap();
+    assert_eq!(p.command, "feed_folder");
+    assert_eq!(p.editor.value, "OldFolder");
+    assert_eq!(p.payload["candidate"], 1);
+    assert_eq!(p.payload["expected_candidate"], "https://site.test/rss.xml");
+
+    ui.submit();
+    let add_job = ui.pending.pop_front().unwrap();
+    ui.accept(work(
+        add_job,
+        Err("Feed choices changed. Discover feeds again.".into()),
+    ));
+    let retry = ui.prompt.as_ref().unwrap();
+    assert_eq!(retry.command, "feed_add");
+    assert!(retry.payload["candidate"].is_null());
+    assert!(retry.payload["expected_candidate"].is_null());
+
+    // Duplicate returned at add stage jumps to existing feed and expands its ancestors.
+    ui.prompt = None;
+    ui.collapsed.insert(vec!["News".into()]);
+    ui.rebuild_tree();
+    assert!(!ui.tree.iter().any(|s| s.feed == Some(7)));
+    ui.action("feed_add", r#"{"url":"https://example.test/rss"}"#);
+    finish(
+        &mut ui,
+        Response::Panel {
+            title: "Already subscribed".into(),
+            lines: vec!["7 Feed".into()],
+        },
+    );
+    assert_eq!(ui.panel.as_ref().unwrap().kind, "feed_search");
+    ui.key(KeyEvent::from(KeyCode::Enter));
+    assert!(ui.tree.iter().any(|s| s.feed == Some(7)));
+    assert_eq!(ui.source.feed, Some(7));
+}
+
+#[test]
+fn folder_remove_command_and_last_feed_fallback_to_all_unread() {
+    let mut ui = fixture();
+    ui.view.focus = Focus::Feeds;
+    let feed_idx = ui.tree.iter().position(|s| s.feed == Some(7)).unwrap();
+    ui.nav = feed_idx;
+    assert_eq!(ui.blocked("folder_remove"), Some("Select a folder"));
+
+    let folder_idx = ui
+        .tree
+        .iter()
+        .position(|s| s.query.starts_with("folder:"))
+        .unwrap();
+    ui.nav = folder_idx;
+    assert!(ui.blocked("folder_remove").is_none());
+    assert!(ui.invoke("folder_remove"));
+    let (_, action) = ui.confirm.as_ref().unwrap();
+    assert_eq!(action.name, "folder_remove");
+    assert_eq!(action.value, "News");
+
+    // Deleting the last remaining subscription/folder falls back to All Unread (index 0)
+    // even when the article scope was Starred.
+    ui.confirm = None;
+    ui.source = state::builtins()[2].clone();
+    ui.nav = feed_idx;
+    ui.page.sources.clear();
+    ui.rebuild_tree();
+    assert_eq!(ui.nav, 0);
+    assert_eq!(ui.tree[ui.nav].title, "All Unread");
+}
+
+#[test]
+fn command_search_covers_all_commands_args_and_excludes_disabled_reason_from_highlight() {
+    let mut ui = fixture();
+    ui.invoke("palette");
+    let all = ui.prompt.as_ref().unwrap().items.clone();
+    for item in &all {
+        let parts: Vec<_> = item.split("   · ").collect();
+        assert!(
+            parts.len() >= 3,
+            "expected name, label, and description for {item}"
+        );
+    }
+    ui.key(KeyEvent::from(KeyCode::Esc));
+
+    // `:` with arguments keeps exact command suggested and executes with trimmed args.
+    ui.invoke("command");
+    chars(&mut ui, "feed_add   https://example.org/rss");
+    let p = ui.prompt.as_ref().unwrap();
+    assert!(
+        p.items.first().is_some_and(|s| s.starts_with("feed_add ")),
+        "{:?}",
+        p.items
+    );
+    ui.key(KeyEvent::from(KeyCode::Enter));
+    assert!(
+        matches!(&ui.pending.back().unwrap().req,Request::Action{name,value,..} if name=="feed_discover" && serde_json::from_str::<serde_json::Value>(value).unwrap()["url"]=="https://example.org/rss")
+    );
+
+    // Highlighting never marks text inside a disabled reason bracket.
+    ui.prompt = None;
+    ui.view.focus = Focus::Feeds;
+    ui.invoke("palette");
+    chars(&mut ui, "toggle_read");
+    let item = &ui.prompt.as_ref().unwrap().items[0];
+    assert!(item.ends_with("[Focus Articles or Preview]"), "{item}");
+}
+
+#[test]
+fn feed_column_uses_folder_scope_and_degrades_monotonically_without_reappearing() {
+    let mut ui = fixture();
+    ui.page.sources = vec![
+        Source {
+            feed: Some(1),
+            title: "Go".into(),
+            path: vec!["Short".into()],
+            ..Default::default()
+        },
+        Source {
+            feed: Some(2),
+            title: "Extremely Long Subscription Title".into(),
+            path: vec!["Long".into()],
+            ..Default::default()
+        },
+    ];
+    ui.source = Source {
+        title: "Short".into(),
+        query: "folder:\"Short\"".into(),
+        ..Default::default()
+    };
+    ui.feed_width = 0;
+    ui.rebuild_tree();
+    assert_eq!(ui.feed_width, 2);
+
+    // Monotonic narrow degradation: once date disappears, feed stays hidden too.
+    ui.source = state::builtins()[0].clone();
+    ui.feed_width = 0;
+    ui.rebuild_tree();
+    ui.page.rows[0].feed = "FeedNameHere".into();
+    ui.view.mode = Mode::Single;
+    ui.view.focus = Focus::Articles;
+    let mut saw_feed = false;
+    let mut feed_hidden = false;
+    let mut date_hidden = false;
+    for width in (26..=65).rev() {
+        let mut term = Terminal::new(TestBackend::new(width, 10)).unwrap();
+        term.draw(|f| render::render(&mut ui, f)).unwrap();
+        let row1: String = (0..width)
+            .map(|x| term.backend().buffer()[(x, 1)].symbol())
+            .collect();
+        let has_feed = row1.contains('F') || row1.contains('…');
+        let has_date = row1.contains("2023-");
+        if has_feed {
+            assert!(
+                !feed_hidden && has_date,
+                "feed reappeared at width {width}: {row1:?}"
+            );
+            saw_feed = true;
+        } else if saw_feed {
+            feed_hidden = true;
+        }
+        if !has_date {
+            assert!(
+                !has_feed,
+                "feed visible without date at width {width}: {row1:?}"
+            );
+            date_hidden = true;
+        } else {
+            assert!(!date_hidden, "date reappeared at width {width}: {row1:?}");
+        }
+    }
+    assert!(saw_feed && feed_hidden && date_hidden);
+}
+
+#[test]
+fn reader_date_fallbacks_theme_inheritance_and_horizontal_scroll_link_reset() {
+    let mut ui = fixture();
+    ui.options.config = serde_json::json!({"ui":{"datetime":{"timezone":"UTC"}}});
+    ui.view.look = render::Look::new(&ui.options);
+    ui.detail.reader = true;
+    let mut a = article(1);
+    a.row.title = "Short".into();
+    a.row.published = Some(1_766_052_000_000); // 2025-12-18 10:00:00 UTC
+    a.row.fetched = 1_766_053_800_000; // 2025-12-18 10:30:00 UTC
+    ui.detail.doc = document::Document::parse(&a, false);
+    ui.detail.value = Some(a.clone());
+
+    let line_at = |ui: &mut Ui, w: u16| -> String {
+        let mut term = Terminal::new(TestBackend::new(w, 12)).unwrap();
+        term.draw(|f| render::render(ui, f)).unwrap();
+        (0..w)
+            .map(|x| term.backend().buffer()[(x, 3)].symbol())
+            .collect()
+    };
+    assert!(line_at(&mut ui, 90).contains("Published "));
+    assert!(line_at(&mut ui, 68).contains("Pub "));
+    assert!(line_at(&mut ui, 34).contains("12/18 10:00 · 12/18 10:30"));
+    assert!(line_at(&mut ui, 18).contains("12/18 · 12/18"));
+    assert!(line_at(&mut ui, 10).contains("12/18"));
+
+    // Fetched-only preserves Fetch label as long as width permits.
+    a.row.published = None;
+    ui.detail.value = Some(a.clone());
+    assert!(line_at(&mut ui, 50).contains("Fetched "));
+    assert!(line_at(&mut ui, 22).contains("Fetch 12/18 10:30"));
+    assert!(line_at(&mut ui, 15).contains("Fetch 12/18"));
+
+    // Explicit article_detail omits labels.
+    ui.options.config =
+        serde_json::json!({"ui":{"datetime":{"timezone":"UTC","article_detail":"%Y/%m/%d %H:%M"}}});
+    ui.view.look = render::Look::new(&ui.options);
+    a.row.published = Some(1_766_052_000_000);
+    ui.detail.value = Some(a);
+    let custom_line = line_at(&mut ui, 60);
+    assert!(custom_line.contains("2025/12/18 10:00 · 2025/12/18 10:30"));
+    assert!(!custom_line.contains("Published") && !custom_line.contains("Pub"));
+
+    // Theme: monochrome dims metadata; custom theme without accent keeps inherited table_header.
+    let mono = render::Look::new(&Options {
+        config: serde_json::json!({"ui":{"theme":"monochrome"}}),
+        ..Default::default()
+    });
+    assert_ne!(mono.metadata, mono.subdued);
+
+    // Horizontal scroll clears any pending pressed link.
+    ui.detail.pressed_link = Some(((0, 0), 1));
+    ui.invoke("code_right");
+    assert!(ui.detail.pressed_link.is_none());
+}
+
+#[test]
+fn url_tab_selects_auth_and_401_preserves_url() {
+    let mut ui = fixture();
+    ui.options.config = serde_json::json!({"auth":{"work":{}}});
+    ui.invoke("feed_add");
+    chars(&mut ui, "https://site.test/");
+    ui.key(KeyEvent::from(KeyCode::Tab));
+    assert_eq!(ui.prompt.as_ref().unwrap().command, "feed_auth");
+    ui.key(KeyEvent::from(KeyCode::Down));
+    ui.submit();
+    let job = ui.pending.pop_front().unwrap();
+    assert!(
+        matches!(&job.req,Request::Action{name,value,..} if name=="feed_discover" && serde_json::from_str::<serde_json::Value>(value).unwrap()["auth"]=="work")
+    );
+    ui.accept(work(job, Err("No usable feed (HTTP 401).".into())));
+    assert_eq!(ui.prompt.as_ref().unwrap().editor.value, "work");
+    ui.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(
+        ui.prompt.as_ref().unwrap().editor.value,
+        "https://site.test/"
+    );
+}
+
+#[test]
+fn multiple_candidates_restore_only_the_selected_folder() {
+    let mut ui = fixture();
+    ui.invoke("feed_add https://site.test/");
+    finish(
+        &mut ui,
+        Response::FeedChoices(vec![
+            ("https://site.test/a".into(), None),
+            ("https://site.test/b".into(), Some("Old/Tech".into())),
+        ]),
+    );
+    ui.key(KeyEvent::from(KeyCode::Down));
+    ui.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(ui.prompt.as_ref().unwrap().editor.value, "Old/Tech");
+    ui.key(KeyEvent::from(KeyCode::Esc));
+    ui.key(KeyEvent::from(KeyCode::Up));
+    ui.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(ui.prompt.as_ref().unwrap().editor.value, "");
+    ui.key(KeyEvent::from(KeyCode::Esc));
+    ui.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(
+        ui.prompt.as_ref().unwrap().editor.value,
+        "https://site.test/"
+    );
 }

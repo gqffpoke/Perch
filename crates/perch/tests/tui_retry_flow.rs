@@ -308,7 +308,12 @@ impl Reader {
         Self {
             child,
             _pty: pair.master,
-            parser: vt100::Parser::new_with_callbacks(ROWS, COLS, 0, Input(input)),
+            parser: vt100::Parser::new_with_callbacks(
+                std::num::NonZeroU16::new(ROWS).unwrap(),
+                std::num::NonZeroU16::new(COLS).unwrap(),
+                0,
+                Input(input),
+            ),
             frames,
         }
     }
@@ -338,7 +343,7 @@ impl Reader {
         }
     }
     fn quit(mut self) {
-        self.send("q");
+        self.send("qy");
         let start = Instant::now();
         loop {
             self.pump();

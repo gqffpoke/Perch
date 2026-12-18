@@ -1,6 +1,6 @@
 # 画面仕様と文字モック
 
-起動時は All Unread、初回取得日時の降順、中央にフォーカス。スプラッシュなし。160×45を基準に、左20%、中央40%、右40%。最小幅22/36/40列と境界を確保できなければプレビューから畳む。横並び、左＋上下、2ペイン、単一を選べる。フォーカス・選択記事を保持。
+起動時は All Unread、公開日時の降順（欠損時は初回取得日時）、中央にフォーカス。スプラッシュなし。160×45を基準に、左20%、中央40%、右40%。最小幅22/36/40列と境界を確保できなければプレビューから畳む。横並び、左＋上下、2ペイン、単一を選べる。フォーカス・選択記事を保持。
 
 ```text
 Feeds             │ All Unread                         │ Preview
@@ -37,7 +37,7 @@ Hidden / Archived │                                    │
 |---|---|---|
 | 初回 | No subscriptions yet · a Add · i Import · , Settings | 明示追加。サンプルなし |
 | 未読なし | No unread articles · Last refresh · Next refresh | Rで再構築 |
-| 追加 | URL → Available feeds → Folder → Add | 候補と認証参照を確認 |
+| 追加 | URL → 必要時のみ候補選択 → Folder | [配置の確定で追加](reader-workflow.md#確認と追加) |
 | Reader | Title / Published / Fetched / Body / Links | Enterで既読、Escで位置復元 |
 | 全体検索 | Search > is:unread · Showing 1–50 of … | 補完、履歴、キャンセル |
 | 絞り込み | Filter > tag:rust | 現在の範囲を維持 |

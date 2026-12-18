@@ -144,9 +144,12 @@ pub(super) struct Detail {
     pub spotlight: Option<i64>,
     pub find: String,
     pub selection: Option<(TextPoint, TextPoint)>,
+    pub pressed_link: Option<(TextPoint, usize)>,
 }
 #[derive(Debug, Default)]
 pub(super) struct Prompt {
+    pub candidates: Option<Panel>,
+    pub explicit: bool,
     pub command: String,
     pub label: String,
     pub editor: Editor,
@@ -157,6 +160,7 @@ pub(super) struct Prompt {
 }
 #[derive(Debug, Default)]
 pub(super) struct Panel {
+    pub previous_folders: Vec<Option<String>>,
     pub kind: String,
     pub scroll: usize,
     pub target: Option<Action>,
@@ -236,6 +240,8 @@ pub(super) struct Ui {
     pub sort: String,
     pub descending: bool,
     pub tree: Vec<Source>,
+    pub feed_width: usize,
+    pub reveal_feed: Option<i64>,
     pub collapsed: BTreeSet<Vec<String>>,
     pub nav: usize,
     pub picked: BTreeSet<i64>,
@@ -249,9 +255,13 @@ pub(super) struct Ui {
     pub prompt: Option<Prompt>,
     pub confirm: Option<(String, Action)>,
     pub history: Vec<String>,
+    pub input_epoch: u64,
     pub prefix: String,
     pub prefix_context: &'static str,
     pub prefix_at: Instant,
+    // Snapshot the policy so a reload does not change an in-flight shortcut.
+    pub prefix_delay: Duration,
+    pub prefix_timeout: Duration,
     pub show_prefix: bool,
     pub note: Option<(String, Instant, bool)>,
     pub dirty: bool,
@@ -329,7 +339,7 @@ impl Ui {
             .config
             .pointer("/ui/articles/sort")
             .and_then(|v| v.as_str())
-            .unwrap_or("fetched")
+            .unwrap_or("published")
             .to_string();
         let descending = options
             .config
@@ -363,6 +373,8 @@ impl Ui {
             sort,
             descending,
             tree,
+            feed_width: 0,
+            reveal_feed: None,
             nav: 0,
             collapsed: BTreeSet::new(),
             picked: BTreeSet::new(),
@@ -376,9 +388,12 @@ impl Ui {
             prompt: None,
             confirm: None,
             history: vec![],
+            input_epoch: 0,
             prefix: String::new(),
             prefix_context: "",
             prefix_at: now,
+            prefix_delay: Duration::ZERO,
+            prefix_timeout: Duration::ZERO,
             show_prefix: false,
             note: None,
             dirty: true,
@@ -820,6 +835,7 @@ impl Ui {
         self.dirty = true;
     }
     pub fn rebuild(&mut self) {
+        self.feed_width = 0;
         self.restore_id = None;
         self.restore_offset = 0;
         self.clear_selection();
@@ -875,6 +891,16 @@ impl Ui {
         self.dirty = true;
     }
     pub fn rebuild_tree(&mut self) {
+        // Editing a subscription from an article focuses its feed without
+        // changing the article scope. Keep that target across async refreshes.
+        let reveal = self.reveal_feed.take();
+        let focused_feed = if reveal.is_some() {
+            reveal
+        } else if self.view.focus == Focus::Feeds {
+            self.tree.get(self.nav).and_then(|s| s.feed)
+        } else {
+            None
+        };
         let mut tree = builtins();
         tree[0].unread = self.page.unread;
         // Merge explicit counts and inferred ancestors before sorting. Pinning
@@ -882,12 +908,34 @@ impl Ui {
         let mut groups = std::collections::BTreeMap::<Vec<String>, Vec<Source>>::new();
         let mut folders = std::collections::BTreeMap::<Vec<String>, Source>::new();
         let mut promoted = BTreeSet::new();
+        let active_folder: Option<Vec<String>> =
+            self.source.query.starts_with("folder:").then(|| {
+                let mut path = self.source.path.clone();
+                path.push(self.source.title.clone());
+                path
+            });
+        let mut max_width = 0;
         for src in &self.page.sources {
+            if reveal.is_some() && src.feed == reveal {
+                for depth in 1..=src.path.len() {
+                    self.collapsed.remove(&src.path[..depth]);
+                }
+            }
+            if src.feed.is_some()
+                && active_folder
+                    .as_ref()
+                    .is_none_or(|folder| src.path.starts_with(folder.as_slice()))
+            {
+                max_width = max_width.max(unicode_width::UnicodeWidthStr::width(
+                    clean(&src.title).as_str(),
+                ));
+            }
             if !self.view.show_empty
                 && src.unread == 0
                 && !src.pinned
                 && src.feed.is_some()
                 && src.feed != self.source.feed
+                && src.feed != focused_feed
             {
                 continue;
             }
@@ -939,11 +987,59 @@ impl Ui {
             }
             tree.push(src);
         }
-        self.tree = tree;
-        self.nav = self
-            .tree
-            .iter()
-            .position(|s| s.feed == self.source.feed && s.query == self.source.query)
+        let previous = std::mem::replace(&mut self.tree, tree);
+        if self.feed_width == 0 {
+            self.feed_width = if max_width > 0 {
+                max_width
+            } else {
+                self.page
+                    .rows
+                    .iter()
+                    .map(|r| unicode_width::UnicodeWidthStr::width(clean(&r.feed).as_str()))
+                    .max()
+                    .unwrap_or(0)
+            };
+        }
+        self.nav = focused_feed
+            .and_then(|id| self.tree.iter().position(|s| s.feed == Some(id)))
+            .or_else(|| {
+                if self.view.focus != Focus::Feeds || reveal.is_some() {
+                    return None;
+                }
+                let old = previous.get(self.nav)?;
+                if old.feed.is_none() && !old.query.starts_with("folder:") {
+                    return None;
+                }
+                // A refresh may remove several ancestors at once. Restore the
+                // cursor only, without scheduling navigation or a read timer.
+                if old.feed.is_none()
+                    && let Some(index) = self.tree.iter().position(|s| s.query == old.query)
+                {
+                    return Some(index);
+                }
+                for depth in (0..old.path.len()).rev() {
+                    if let Some(index) = self.tree.iter().position(|s| {
+                        s.query.starts_with("folder:")
+                            && s.path == old.path[..depth]
+                            && s.title == old.path[depth]
+                    }) {
+                        return Some(index);
+                    }
+                }
+                Some(
+                    self.tree
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| s.feed.is_some() || s.query.starts_with("folder:"))
+                        .min_by_key(|(i, _)| i.abs_diff(self.nav))
+                        .map_or(0, |(i, _)| i),
+                )
+            })
+            .or_else(|| {
+                self.tree
+                    .iter()
+                    .position(|s| s.feed == self.source.feed && s.query == self.source.query)
+            })
             .unwrap_or(0);
     }
     pub fn is_selected(&self, index: usize) -> bool {
@@ -1172,12 +1268,12 @@ impl Ui {
             self.dirty = true;
         }
         if !self.prefix.is_empty() {
-            let age = now.duration_since(self.prefix_at).as_millis();
-            if age >= 1500 {
+            let age = now.duration_since(self.prefix_at);
+            if !self.prefix_timeout.is_zero() && age >= self.prefix_timeout {
                 self.prefix.clear();
                 self.show_prefix = false;
                 self.dirty = true;
-            } else if age >= 300 && !self.show_prefix {
+            } else if age >= self.prefix_delay && !self.show_prefix {
                 self.show_prefix = true;
                 self.dirty = true;
             }
@@ -1247,6 +1343,8 @@ impl Ui {
         self.index = 0;
         self.offset = 0;
         self.nav = 0;
+        self.reveal_feed = None;
+        self.feed_width = 0;
         self.source = builtins()[0].clone();
         self.displayed_title = None;
         self.list_invalidated = false;
@@ -1286,8 +1384,26 @@ impl Ui {
         self.dirty = true;
     }
 
-    pub fn accept(&mut self, done: Done) {
+    pub fn accept(&mut self, mut done: Done) {
+        let continuation = done.job.continuation.take();
+        let is_open_url = matches!(
+            &done.job.req,
+            Request::Action { name, .. } if name == "open_url"
+        );
+        let success = (matches!(
+            done.result,
+            Ok(Response::Changed | Response::Message(_) | Response::FeedPlaced(_))
+        ) || (is_open_url && matches!(done.result, Ok(Response::Idle))))
+            && self.awaiting_privacy_epoch.is_none();
         self.accept_reply(done);
+        if success
+            && let Some((epoch, commands)) = continuation
+            && epoch == self.input_epoch
+            && !self.sequence_stopped()
+        {
+            self.invoke_bindings(commands);
+        }
+
         self.finish_dwell_move();
         self.reconcile_dwell();
     }
@@ -1349,6 +1465,24 @@ impl Ui {
         let response = match done.result {
             Ok(r) => r,
             Err(err) => {
+                if let Some((op @ ("feed_discover" | "feed_add"), _, value)) = action
+                    && self.prompt.is_none()
+                    && self.panel.is_none()
+                    && !self.options.privacy_held
+                    && let Ok(data) = serde_json::from_str(value)
+                {
+                    let data: serde_json::Value = data;
+                    let auth_error = err.to_lowercase().contains("auth") || err.contains("401");
+                    let choices_changed = err.contains("Feed choices changed")
+                        || err.contains("Discover feeds again");
+                    if op == "feed_add" && !auth_error && !choices_changed {
+                        self.place_subscription(data);
+                    } else if auth_error {
+                        self.retry_subscription(data);
+                    } else {
+                        self.subscription_url_prompt(data);
+                    }
+                }
                 self.toast(err, true);
                 if matches!(job.req, Request::List { .. }) {
                     self.read_next = false;
@@ -1368,7 +1502,7 @@ impl Ui {
                     | Response::Article(_)
                     | Response::Image(_)
                     | Response::BulkPreview { .. }
-            ) || matches!(response, Response::Panel { .. })
+            ) || matches!(response, Response::Panel { .. } | Response::FeedChoices(_))
                 && !action.is_some_and(|(name, _, _)| matches!(name, "settings" | "diagnostics")))
         {
             return;
@@ -1383,7 +1517,7 @@ impl Ui {
         }
         self.dirty = true;
         if let Some((name, ids, value)) = action
-            && !matches!(response, Response::Panel { .. })
+            && !matches!(response, Response::Panel { .. } | Response::FeedChoices(_))
         {
             self.reflect(name, ids, value);
             // A subsequent quick return to a manually unread article needs its
@@ -1604,11 +1738,41 @@ impl Ui {
                 {
                     self.action_on("view", vec![a.row.id], "");
                 }
+                self.detail.pressed_link = None;
+                self.detail.layout = Default::default();
+                self.detail.selection = None;
                 self.detail.doc = done.doc.unwrap_or_default();
                 self.detail.value = Some(a);
             }
             Response::Article(_) => {}
             Response::Message(s) => self.toast(s, false),
+            Response::FeedPlaced(id) => {
+                self.feed_width = 0;
+                self.reveal_feed = Some(id);
+                self.view.focus = Focus::Feeds;
+                self.scope_at = None;
+                self.dwell.cancel();
+                self.toast("Subscription saved", false);
+            }
+            Response::FeedChoices(items) => {
+                if self.panel.is_some() || self.prompt.is_some() || self.confirm.is_some() {
+                    return;
+                }
+                if let Some(("feed_discover", _, value)) = action {
+                    let (lines, previous_folders) = items
+                        .into_iter()
+                        .map(|(url, folder)| (clean(&url), folder))
+                        .unzip();
+                    self.panel = Some(Panel {
+                        title: "Available feeds".into(),
+                        kind: "feed_discover".into(),
+                        lines,
+                        previous_folders,
+                        value: value.into(),
+                        ..Default::default()
+                    });
+                }
+            }
             Response::Panel { title, lines } => {
                 if matches!(&job.req, Request::Bulk { operation,.. } if operation=="tag_stats") {
                     self.panel = Some(Panel {
@@ -1621,6 +1785,36 @@ impl Ui {
                     return;
                 }
                 let (kind, value) = action.map_or(("panel", ""), |(name, _, value)| (name, value));
+                let kind = if matches!(kind, "feed_discover" | "feed_add")
+                    && title == "Already subscribed"
+                {
+                    "feed_search"
+                } else {
+                    kind
+                };
+                if kind == "feed_discover" {
+                    if self.panel.is_some() || self.prompt.is_some() || self.confirm.is_some() {
+                        return;
+                    }
+                    if title == "Restore subscription" || lines.len() <= 1 {
+                        if let Ok(mut data) = serde_json::from_str::<serde_json::Value>(value) {
+                            if title == "Restore subscription" {
+                                if let Some(folder) = lines.first() {
+                                    data["folder"] = folder.clone().into();
+                                }
+                                if let Some(candidate) = lines.get(1) {
+                                    data["candidate"] = 1.into();
+                                    data["expected_candidate"] = candidate.clone().into();
+                                }
+                            } else if !lines.is_empty() {
+                                data["candidate"] = 1.into();
+                                data["expected_candidate"] = lines[0].clone().into();
+                            }
+                            self.place_subscription(data);
+                        }
+                        return;
+                    }
+                }
                 self.panel = Some(Panel {
                     target: if let Request::Action {
                         name,
@@ -1640,6 +1834,7 @@ impl Ui {
                     },
                     scroll: 0,
                     kind: kind.into(),
+                    previous_folders: Vec::new(),
                     title: clean(&title),
                     lines: lines.iter().map(|l| clean(l)).collect(),
                     value: value.into(),
@@ -1647,6 +1842,9 @@ impl Ui {
                 });
             }
             Response::Options(opts) => {
+                if self.options.config != opts.config {
+                    self.feed_width = 0;
+                }
                 let was_recovering = self.options.recovery.is_some() || self.options.privacy_held;
                 let was_privacy_held = self.options.privacy_held;
                 let new_privacy_epoch = self.options.privacy_epoch != opts.privacy_epoch;
@@ -1668,7 +1866,7 @@ impl Ui {
                         .config
                         .pointer("/ui/articles/sort")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("fetched")
+                        .unwrap_or("published")
                         .into();
                 }
                 if order_changed {
@@ -1760,7 +1958,14 @@ impl Ui {
                     self.refresh_visible_rows(None);
                 }
             }
-            Response::Changed => self.toast("Saved", false),
+            Response::Changed => {
+                if action.is_some_and(|(name, _, _)| {
+                    name.starts_with("feed_") || name.starts_with("folder_")
+                }) {
+                    self.feed_width = 0;
+                }
+                self.toast("Saved", false)
+            }
             Response::UpdateRunning(active) => self.updating = active,
             Response::Idle => {}
             Response::Image(_) if job.serial != self.preview_serial => {}
@@ -1855,13 +2060,20 @@ impl Ui {
                 | "feed_move"
                 | "feed_set"
                 | "feed_apply_move"
-                | "folder_add"
                 | "folder_rename"
+                | "folder_remove"
                 | "feed_remove"
                 | "import"
                 | "rule_apply"
         ) {
+            let restore = matches!(
+                name,
+                "feed_add" | "feed_move" | "feed_remove" | "folder_remove"
+            )
+            .then(|| self.current().map(|r| r.id))
+            .flatten();
             self.rebuild();
+            self.restore_id = restore;
             return;
         }
         if !matches!(

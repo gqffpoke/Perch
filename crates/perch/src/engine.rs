@@ -1075,6 +1075,49 @@ impl Engine {
         }
     }
 
+    // Discovery is read-only. The commit path must independently validate the
+    // URL, candidate and current transport policy after the user edits placement.
+    pub(crate) fn discover_subscription(
+        &self,
+        url: String,
+        auth: Option<String>,
+    ) -> Result<Vec<String>> {
+        let settings = self.settings();
+        if perch_core::subscription_url(&url).is_none() || looks_secret(&url) {
+            return Err(fail(2, "Expected a public-form HTTP or HTTPS URL."));
+        }
+        if auth
+            .as_ref()
+            .is_some_and(|id| !settings.config.auth.contains_key(id))
+        {
+            return Err(fail(3, "That authentication profile does not exist."));
+        }
+        if settings.config.general.offline {
+            return Ok(Vec::new());
+        }
+        let feed = Feed {
+            url,
+            auth,
+            ..Feed::default()
+        };
+        let (result, _) = self.fetch_once(&feed, true, false)?;
+        if result.feed.is_some() {
+            return Ok(Vec::new());
+        }
+        let choices: Vec<_> = result
+            .candidates
+            .into_iter()
+            .filter(|c| !looks_secret(&c.url))
+            .map(|c| c.url)
+            .collect();
+        if choices.is_empty() {
+            return Err(fail(
+                if result.status == 401 { 6 } else { 5 },
+                format!("No usable feed (HTTP {}).", result.status),
+            ));
+        }
+        Ok(choices)
+    }
     fn feed(&self, command: FeedCmd, format: Format) -> Result<Output> {
         match command {
             FeedCmd::Add {
@@ -1084,7 +1127,9 @@ impl Engine {
                 auth,
                 offline,
                 candidate,
+                expected_candidate,
             } => {
+                let explicit_folder = folder.is_some();
                 let offline = offline || self.settings().config.general.offline;
                 let mut feed = Feed {
                     url,
@@ -1105,15 +1150,45 @@ impl Engine {
                     return Err(fail(3, "That authentication profile does not exist."));
                 }
                 if offline {
+                    if expected_candidate.is_some() {
+                        return Err(fail(7, "Cannot verify the selected feed while offline."));
+                    }
                     self.persistable_feed(&mut feed);
                     feed_schedule::reconcile(&mut feed, &self.settings(), now());
-                    let id = self.write(|db| Ok(db.add_feed(&feed)?))?;
+                    let id = self.write(|db| {
+                        Ok(if explicit_folder {
+                            db.add_feed_at(&feed)?
+                        } else {
+                            db.add_feed(&feed)?
+                        })
+                    })?;
                     return render(format, json!({"id":id,"queued":true}));
                 }
                 let (mut response, mut policy) = self.fetch_once(&feed, true, false)?;
                 response
                     .candidates
                     .retain(|candidate| !looks_secret(&candidate.url));
+                if let Some(expected) = expected_candidate {
+                    let selected = candidate
+                        .and_then(|i| i.checked_sub(1))
+                        .and_then(|i| response.candidates.get(i));
+                    if response.feed.is_some() || selected.is_none_or(|item| item.url != expected) {
+                        return Err(fail(7, "Feed choices changed. Discover feeds again."));
+                    }
+                    if let Some(url) = perch_core::subscription_url(&expected)
+                        && self.read(|db| {
+                            Ok(db
+                                .feeds()?
+                                .iter()
+                                .any(|f| !f.archived && f.url == url && f.auth == feed.auth))
+                        })?
+                    {
+                        return Err(fail(
+                            7,
+                            "Already subscribed. Use ff to find the subscription.",
+                        ));
+                    }
+                }
                 if !response.candidates.is_empty() && response.feed.is_none() {
                     match candidate {
                         Some(index) if index > 0 && index <= response.candidates.len() => {
@@ -1143,7 +1218,7 @@ impl Engine {
                     if feed_schedule::transport_policy(&self.settings(),&feed)!=policy {
                         return Err(fail(7,"Transport or authentication settings changed while validating the subscription; try again."));
                     }
-                    Ok(db.add_feed(&feed)?)
+                    Ok(if explicit_folder{db.add_feed_at(&feed)?}else{db.add_feed(&feed)?})
                 })?;
                 let mut saved = self.read(|db| Ok(db.feed(id)?))?;
                 let report = self.accept_timed(&mut saved, response, at, 0, false, policy)?;
@@ -1296,12 +1371,6 @@ impl Engine {
                 command: FolderCmd::List,
             } => render(format, json!(self.read(|db| Ok(db.folders()?))?)),
             FeedCmd::Folder {
-                command: FolderCmd::Add { path },
-            } => {
-                let id = self.write(|db| Ok(db.add_folder(&path)?))?;
-                render(format, json!({"id":id,"path":path}))
-            }
-            FeedCmd::Folder {
                 command: FolderCmd::Rename { path, new_path },
             } => {
                 self.write(|db| Ok(db.rename_folder(&path, &new_path)?))?;
@@ -1371,7 +1440,20 @@ impl Engine {
     ) -> Result<Output> {
         const IPC_LIST_ROWS: usize = 10_000;
         const IPC_LIST_BYTES: usize = 4 * 1024 * 1024;
+        let settings = self.settings();
+        let articles = &settings.config.ui.articles;
+        let saved = args
+            .expression
+            .strip_prefix("search:")
+            .and_then(|id| settings.searches.iter().find(|s| s.id == id));
         let options = SearchOptions {
+            sort: saved
+                .and_then(|s| s.sort.clone())
+                .unwrap_or_else(|| articles.sort.clone()),
+            ascending: saved
+                .and_then(|s| s.order.as_deref())
+                .unwrap_or(&articles.order)
+                == "asc",
             feed_id: args.feed,
             folder: args.folder,
             unread: args.unread,

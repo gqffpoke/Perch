@@ -19,13 +19,21 @@
           "description": "compact, comfortable, or expanded.",
           "type": "string"
         },
+        "feed_max_width": {
+          "default": 16,
+          "description": "Maximum feed column width in terminal cells. Zero hides the column.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
         "order": {
           "default": "desc",
           "description": "asc or desc.",
           "type": "string"
         },
         "sort": {
-          "default": "fetched",
+          "default": "published",
           "description": "Default sort field.",
           "type": "string"
         }
@@ -319,6 +327,23 @@
         "protocol": {
           "default": "auto",
           "description": "auto, halfblocks, or sixel.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Keybindings": {
+      "additionalProperties": false,
+      "description": "Timing of multi-key shortcuts.",
+      "properties": {
+        "guide_delay": {
+          "default": "300ms",
+          "description": "Delay before showing possible continuations. Zero shows them immediately.",
+          "type": "string"
+        },
+        "timeout": {
+          "default": "10s",
+          "description": "Maximum interval between keys. Zero disables expiration.",
           "type": "string"
         }
       },
@@ -677,10 +702,16 @@
             "auto_mark_read": true,
             "auto_mark_read_delay": "3s",
             "density": "compact",
+            "feed_max_width": 16,
             "order": "desc",
-            "sort": "fetched"
+            "sort": "published"
           },
           "description": "List presentation."
+        },
+        "confirm_quit": {
+          "default": true,
+          "description": "Ask before exiting the main screen.",
+          "type": "boolean"
         },
         "datetime": {
           "$ref": "#/$defs/DateTime",
@@ -700,6 +731,14 @@
           "default": "unicode",
           "description": "unicode, ascii, or nerd.",
           "type": "string"
+        },
+        "keybindings": {
+          "$ref": "#/$defs/Keybindings",
+          "default": {
+            "guide_delay": "300ms",
+            "timeout": "10s"
+          },
+          "description": "Multi-key shortcut timing."
         },
         "layout": {
           "$ref": "#/$defs/Layout",
@@ -910,9 +949,11 @@
           "auto_mark_read": true,
           "auto_mark_read_delay": "3s",
           "density": "compact",
+          "feed_max_width": 16,
           "order": "desc",
-          "sort": "fetched"
+          "sort": "published"
         },
+        "confirm_quit": true,
         "datetime": {
           "article_detail": "%Y-%m-%d %H:%M:%S %:z",
           "article_list": "%Y-%m-%d %H:%M",
@@ -920,6 +961,10 @@
         },
         "guide": true,
         "icons": "unicode",
+        "keybindings": {
+          "guide_delay": "300ms",
+          "timeout": "10s"
+        },
         "layout": {
           "mode": "horizontal",
           "preview_width": "40%",

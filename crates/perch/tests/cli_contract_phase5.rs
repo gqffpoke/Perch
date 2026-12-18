@@ -317,9 +317,11 @@ fn representative_dispatch_checks_consent_state_and_no_clobber() {
     ]);
     assert_eq!(new["queued"], true);
     let new_id = new["id"].as_i64().unwrap().to_string();
-    assert_eq!(
-        profile.json(&["feed", "folder", "add", "雑誌"])["path"],
-        "雑誌"
+    assert!(
+        !profile
+            .out("json", &["feed", "folder", "add", "雑誌"])
+            .status
+            .success()
     );
     profile.json(&[
         "feed", "edit", &feed, "--folder", "雑誌", "--pinned", "true",

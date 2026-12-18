@@ -41,6 +41,11 @@ class DesktopFixtureTests(unittest.TestCase):
         static = self.request("/feed.xml").decode()
         self.assertIn("👩‍💻", static)
         self.assertIn("ﾊﾟ", static)
+        self.assertIn("language-rust", static)
+        self.assertIn("&lt;blockquote&gt;", static)
+        self.assertIn("&lt;table&gt;", static)
+        self.assertIn("<pubDate>Mon, 01 Dec 2025 09:00:00 +0000</pubDate>", static)
+        self.assertEqual(static.count("<pubDate>"), 2)
         self.assertEqual(self.server.counts["images"], 0)
         self.assertEqual(self.request("/sample.png"), fixture.png())
         with self.assertRaisesRegex(OSError, "400"):

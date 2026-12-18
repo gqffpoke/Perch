@@ -1,4 +1,5 @@
 //! Prioritize confirmation, input and panels before contextual commands.
+use crate::Request;
 use crate::{keys, state::*};
 use crossterm::event::{KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
@@ -10,6 +11,7 @@ impl Ui {
         self.key_with_timing(event, None);
     }
     pub fn key_with_timing(&mut self, event: KeyEvent, decision: Option<&mut Instant>) {
+        self.input_epoch = self.input_epoch.wrapping_add(1);
         self.apply_key(event, decision);
         self.reconcile_dwell();
     }
@@ -41,6 +43,11 @@ impl Ui {
             } else if matches!(key.as_str(), "Esc" | "q" | "Enter" | "Ctrl+c") {
                 self.back(false);
             }
+            return;
+        }
+        if !self.prefix.is_empty() && matches!(key.as_str(), "Esc" | "Ctrl+c") {
+            self.prefix.clear();
+            self.show_prefix = false;
             return;
         }
         if self.bulk_confirm.is_some() {
@@ -81,10 +88,10 @@ impl Ui {
         if let Some((label, action)) = self.confirm.take() {
             decided!();
             match key.as_str() {
+                "y" | "Y" if action.name == "quit" => self.quit = true,
+                "q" if action.name == "quit" => self.confirm = Some((label, action)),
                 "y" | "Y" => self.send_action(action),
-                "Esc" if action.name == "config_set" => {
-                    self.prompt_for("config_set", "Setting (path=value)", &action.value)
-                }
+
                 "Esc" | "q" | "n" | "N" | "Ctrl+c" | "Enter" => {}
                 _ => self.confirm = Some((label, action)),
             }
@@ -116,17 +123,16 @@ impl Ui {
             self.panel_key(&key);
             return;
         }
-        if !self.prefix.is_empty() && matches!(key.as_str(), "Esc" | "Ctrl+c") {
-            self.prefix.clear();
-            self.show_prefix = false;
-            return;
-        }
-        if !self.order_unavailable() && self.page.sources.is_empty() && self.page.rows.is_empty() {
+        if self.prefix.is_empty()
+            && !self.order_unavailable()
+            && self.page.sources.is_empty()
+            && self.page.rows.is_empty()
+        {
             if key == "i" {
                 self.invoke("import");
                 return;
             }
-            if key == "a" && self.prefix.is_empty() {
+            if key == "a" {
                 self.invoke("feed_add");
                 return;
             }
@@ -136,27 +142,74 @@ impl Ui {
         let map = self.bindings();
         let has_prefix = |key: &str| {
             map.range(key.to_owned()..)
-                .next()
-                .is_some_and(|(k, _)| k.starts_with(key))
+                .take_while(|(k, _)| k.starts_with(key))
+                .any(|(_, v)| v.first().is_some_and(|c| self.blocked(c).is_none()))
         };
-        let combined = format!("{}{}", self.prefix, key);
-        let seq = if has_prefix(&combined) { combined } else { key };
+        let seq = format!("{}{}", self.prefix, key);
         let commands = map.get(&seq).cloned();
         let partial = commands.is_none() && has_prefix(&seq);
         decided!();
+        if partial {
+            self.wait_for_key(seq);
+            return;
+        }
         self.prefix.clear();
         self.show_prefix = false;
         if let Some(commands) = commands {
-            for action in commands {
-                self.invoke(&action);
-            }
-        } else if partial {
-            self.prefix = seq;
-            self.prefix_at = Instant::now();
+            self.invoke_bindings(commands);
+        } else if key == "?" && seq != "?" {
+            self.invoke("help");
         } else if self.detail.reader && seq.len() == 1 && seq.chars().all(|c| c.is_ascii_digit()) {
             self.prompt_for("links", "Link number", &seq);
         }
     }
+    pub(super) fn invoke_bindings(&mut self, commands: Vec<String>) -> bool {
+        let mut iter = commands.into_iter();
+        while let Some(command) = iter.next() {
+            let before = self.pending.len();
+            if !self.invoke(&command) {
+                return false;
+            }
+            if self.sequence_stopped() {
+                break;
+            }
+            if let Some(job) = self
+                .pending
+                .iter_mut()
+                .skip(before)
+                .find(|j| matches!(j.req, Request::Action { .. } | Request::Bulk { .. }))
+            {
+                if iter.len() > 0 && matches!(job.req, Request::Action { .. }) {
+                    job.continuation
+                        .get_or_insert_with(|| (self.input_epoch, Vec::new()))
+                        .1
+                        .extend(iter);
+                }
+                break;
+            }
+        }
+        true
+    }
+    pub(super) fn sequence_stopped(&self) -> bool {
+        self.quit
+            || self.confirm.is_some()
+            || self.bulk_confirm.is_some()
+            || self.prompt.is_some()
+            || self.panel.is_some()
+            || self.bulk_cancel.is_some()
+            || self.options.privacy_held
+    }
+
+    fn wait_for_key(&mut self, seq: String) {
+        if self.prefix.is_empty() {
+            self.prefix_delay = self.options.guide_delay;
+            self.prefix_timeout = self.options.key_timeout;
+        }
+        self.prefix = seq;
+        self.prefix_at = Instant::now();
+        self.show_prefix = self.prefix_delay.is_zero();
+    }
+
     fn activate_prefix_context(&mut self, context: &'static str) {
         if self.prefix_context != context {
             self.prefix.clear();
@@ -171,18 +224,15 @@ impl Ui {
         if let Some(actions) = keys::modal_binding(&self.options, context, &combined) {
             self.prefix.clear();
             self.show_prefix = false;
-            for action in actions {
-                self.invoke(&action);
-            }
+            self.invoke_bindings(actions);
             true
         } else if keys::modal_has_prefix(&self.options, context, &combined) {
-            self.prefix = combined;
-            self.prefix_at = Instant::now();
+            self.wait_for_key(combined);
             true
         } else {
             self.prefix.clear();
             self.show_prefix = false;
-            previous && matches!(key, "Esc" | "Ctrl+c")
+            previous
         }
     }
     fn edit(&mut self, event: KeyEvent, key: &str) {
@@ -191,6 +241,32 @@ impl Ui {
         };
         let search = matches!(p.command.as_str(), "search" | "filter");
         match key {
+            "Tab" if p.command == "feed_add" && !p.editor.value.trim().is_empty() => {
+                let url = p.editor.value.trim();
+                let data = if p.payload["url"] == url {
+                    p.payload.clone()
+                } else {
+                    serde_json::json!({"url":url})
+                };
+                self.retry_subscription(data);
+            }
+            "Esc" if p.command == "feed_folder" => {
+                if let Some(mut panel) = p.candidates.take() {
+                    let mut data = p.payload.clone();
+                    data["folder"] = p.editor.value.clone().into();
+                    panel.value = data.to_string();
+                    self.prompt = None;
+                    self.panel = Some(panel);
+                    return;
+                }
+                let mut data = p.payload.clone();
+                data["folder"] = p.editor.value.clone().into();
+                self.subscription_url_prompt(data);
+            }
+            "Esc" if p.command == "feed_auth" => {
+                let data = p.payload.clone();
+                self.subscription_url_prompt(data);
+            }
             "Esc" | "Ctrl+c" => self.back(false),
             "Enter" => self.submit(),
             "Up" | "Down" if search && !self.history.is_empty() => {
@@ -203,6 +279,15 @@ impl Ui {
                 self.edited();
             }
             "Up" | "Down" => {
+                if matches!(
+                    p.command.as_str(),
+                    "feed_folder" | "feed_move" | "feed_auth" | "command"
+                ) && (!p.explicit || (key == "Up" && p.index == 0))
+                {
+                    p.explicit = key == "Down" && !p.items.is_empty();
+                    return;
+                }
+                p.explicit = true;
                 p.index = p
                     .index
                     .saturating_add_signed(if key == "Up" { -1 } else { 1 })
@@ -268,6 +353,12 @@ impl Ui {
         let step = usize::from(self.view.geo.content.height.saturating_sub(5)).max(1);
         let row = p.lines.get(p.index).map(String::as_str).unwrap_or("");
         match key {
+            "Esc" if p.kind == "feed_discover" => {
+                if let Ok(data) = serde_json::from_str(&p.value) {
+                    self.subscription_url_prompt(data);
+                }
+                return;
+            }
             "Esc" | "q" | "Ctrl+c" => return,
             "Home" | "g" => p.index = 0,
             "Left" | "h" => p.scroll = p.scroll.saturating_sub(12),
@@ -307,12 +398,22 @@ impl Ui {
                 self.invoke("tag_add");
                 return;
             }
-            "e" if p.kind == "feed_settings" => {
-                self.invoke("feed_set");
-                return;
-            }
-            "m" if p.kind == "feed_settings" => {
-                self.invoke("feed_apply_move");
+            "e" | "m" if p.kind == "feed_settings" => {
+                let Some(feed) = p.target.as_ref().and_then(|a| a.feed) else {
+                    return;
+                };
+                let Some(index) = self.tree.iter().position(|s| s.feed == Some(feed)) else {
+                    self.toast("Subscription no longer visible", true);
+                    return;
+                };
+                self.view.focus = Focus::Feeds;
+                self.nav = index;
+                self.scope_at = None;
+                self.invoke(if key == "e" {
+                    "feed_set"
+                } else {
+                    "feed_apply_move"
+                });
                 return;
             }
             "e" if matches!(p.kind.as_str(), "settings" | "recovery") => {
@@ -336,26 +437,23 @@ impl Ui {
                 return;
             }
             "Enter" if p.kind == "import_preview" || p.kind == "rule_test" => {
-                let (name, label) = if p.kind == "import_preview" {
-                    ("import", "Import these subscriptions?")
+                let name = if p.kind == "import_preview" {
+                    "import"
                 } else {
-                    ("rule_apply", "Apply the previewed rules?")
+                    "rule_apply"
                 };
-                self.confirm = Some((
-                    format!("{label}  [y/N]"),
-                    Action {
-                        name: name.into(),
-                        ids: p
-                            .target
-                            .as_ref()
-                            .map_or_else(|| self.ids(), |t| t.ids.clone()),
-                        feed: p
-                            .target
-                            .as_ref()
-                            .map_or_else(|| self.source_feed(), |t| t.feed),
-                        value: p.value,
-                    },
-                ));
+                self.send_action(Action {
+                    name: name.into(),
+                    ids: p
+                        .target
+                        .as_ref()
+                        .map_or_else(|| self.ids(), |t| t.ids.clone()),
+                    feed: p
+                        .target
+                        .as_ref()
+                        .map_or_else(|| self.source_feed(), |t| t.feed),
+                    value: p.value,
+                });
                 return;
             }
             "Enter" if p.title == "Available feeds" => {
@@ -364,16 +462,20 @@ impl Ui {
                         .ok()
                         .filter(|v| v.is_object())
                         .unwrap_or_else(|| serde_json::json!({"url":p.value}));
+                    if original["expected_candidate"] != row {
+                        original["folder"] =
+                            p.previous_folders.get(p.index).cloned().flatten().into();
+                    }
                     original["candidate"] = (p.index + 1).into();
-                    self.confirm = Some((
-                        format!("Add {row}? [y/N]"),
-                        Action {
-                            name: "feed_add".into(),
-                            ids: vec![],
-                            feed: None,
-                            value: original.to_string(),
-                        },
-                    ));
+                    original["expected_candidate"] = row.into();
+                    if p.kind == "feed_discover" {
+                        self.place_subscription(original);
+                        if let Some(prompt) = &mut self.prompt {
+                            prompt.candidates = Some(p);
+                        }
+                    } else {
+                        self.action_on("feed_add", vec![], &original.to_string());
+                    }
                 }
                 return;
             }
@@ -387,6 +489,12 @@ impl Ui {
                     .next()
                     .and_then(|n| n.parse::<i64>().ok())
                 {
+                    if let Some(src) = self.page.sources.iter().find(|s| s.feed == Some(id)) {
+                        for depth in 1..=src.path.len() {
+                            self.collapsed.remove(&src.path[..depth]);
+                        }
+                        self.rebuild_tree();
+                    }
                     if let Some(idx) = self.tree.iter().position(|s| s.feed == Some(id)) {
                         self.scope(idx);
                     } else if let Some(src) = self.page.sources.iter().find(|s| s.feed == Some(id))
@@ -417,6 +525,14 @@ impl Ui {
         self.panel = Some(p);
     }
     pub fn mouse(&mut self, e: MouseEvent) {
+        if self.view.mouse && e.kind != MouseEventKind::Moved && !self.prefix.is_empty() {
+            self.prefix.clear();
+            self.show_prefix = false;
+            self.dirty = true;
+        }
+        if e.kind != MouseEventKind::Moved {
+            self.input_epoch = self.input_epoch.wrapping_add(1);
+        }
         self.apply_mouse(e);
         self.reconcile_dwell();
     }
@@ -471,6 +587,7 @@ impl Ui {
             xx == x && yy == y && at.duration_since(t) < Duration::from_millis(400)
         });
         if e.kind == MouseEventKind::Down(MouseButton::Left) {
+            self.detail.pressed_link = None;
             self.last_click = if double { None } else { Some((x, y, at)) };
             self.drag = "";
             if geo.feeds.width > 0 && x == geo.feeds.right() && x < geo.content.right() {
@@ -512,7 +629,11 @@ impl Ui {
                         fraction(geo.content.bottom().saturating_sub(y), geo.content.height);
                     return;
                 }
-                "text" => {
+                "text" | "selecting" => {
+                    self.drag = "selecting";
+                    if let Some((point, _)) = self.detail.pressed_link.take() {
+                        self.detail.selection = Some((point, point))
+                    }
                     if let Some((_, to)) = &mut self.detail.selection {
                         *to = (
                             self.detail.top + usize::from(y.saturating_sub(geo.body.y)),
@@ -526,6 +647,24 @@ impl Ui {
             }
         } else if !matches!(e.kind, MouseEventKind::Down(_)) {
             if matches!(e.kind, MouseEventKind::Up(_)) {
+                if let Some((_, id)) = self.detail.pressed_link.take()
+                    && self.drag == "text"
+                    && e.kind == MouseEventKind::Up(MouseButton::Left)
+                    && geo.body.contains(pos)
+                    && self.detail.layout.link_at(
+                        &self.detail.doc,
+                        (
+                            self.detail.top + usize::from(y - geo.body.y),
+                            usize::from(x - geo.body.x),
+                        ),
+                        self.detail.x,
+                    ) == Some(id)
+                    && let Some(link) = self.detail.doc.links.get(id - 1)
+                    && !link.image
+                {
+                    let url = link.url.clone();
+                    self.action_on("open_url", vec![], &url);
+                }
                 if self.drag == "articles" {
                     self.anchor = None;
                 }
@@ -575,11 +714,19 @@ impl Ui {
             if !self.detail.reader {
                 self.view.focus = Focus::Preview;
             }
-            if geo.body.contains(pos) {
+            if geo.body.contains(pos) && e.kind == MouseEventKind::Down(MouseButton::Left) {
                 let row = self.detail.top + usize::from(y - geo.body.y);
                 self.drag = "text";
                 let point = (row, usize::from(x - geo.body.x));
-                self.detail.selection = Some((point, point));
+                if let Some(id) = self
+                    .detail
+                    .layout
+                    .link_at(&self.detail.doc, point, self.detail.x)
+                {
+                    self.detail.pressed_link = Some((point, id));
+                } else {
+                    self.detail.selection = Some((point, point))
+                }
             }
         }
         if e.kind == MouseEventKind::Down(MouseButton::Middle) {

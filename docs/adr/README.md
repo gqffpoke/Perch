@@ -25,3 +25,7 @@
 - [ADR 004 — 同一読取時点での一覧の先行表示](004-progressive-browse.md)
 
 - [ADR 005 — 記事一覧のカーソル滞在と条件付き既読](005-cursor-dwell.md)
+
+- [ADR 006 — 日常操作の確認と記事の読みやすさ](006-reader-workflow.md)
+
+- [ADR 007 — Preview と Reader の描画に Ratatui の標準機能を使う](007-reader-widgets.md)

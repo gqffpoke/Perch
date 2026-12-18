@@ -93,6 +93,9 @@ pub enum FeedCmd {
         /// Select a discovered HTML feed instead of the submitted URL.
         #[arg(long)]
         candidate: Option<usize>,
+        // The TUI already displayed this destination before placement.
+        #[arg(skip)]
+        expected_candidate: Option<String>,
     },
     List {
         #[arg(long)]
@@ -151,9 +154,6 @@ pub enum FeedCmd {
 #[derive(Debug, Subcommand)]
 pub enum FolderCmd {
     List,
-    Add {
-        path: String,
-    },
     Rename {
         path: String,
         new_path: String,

@@ -29,6 +29,7 @@ use std::{
 };
 
 struct Job {
+    continuation: Option<(u64, Vec<String>)>,
     req: Request,
     serial: u64,
     select: usize,
@@ -42,6 +43,7 @@ struct Job {
 impl Default for Job {
     fn default() -> Self {
         Self {
+            continuation: None,
             req: Request::Poll,
             serial: 0,
             select: 0,
@@ -535,8 +537,13 @@ fn next_wait(ui: &Ui, now: Instant) -> Duration {
         wait = wait.min(due.saturating_duration_since(now));
     }
     if !ui.prefix.is_empty() {
-        let due = ui.prefix_at + Duration::from_millis(if ui.show_prefix { 1500 } else { 300 });
-        wait = wait.min(due.saturating_duration_since(now));
+        let elapsed = now.saturating_duration_since(ui.prefix_at);
+        if !ui.show_prefix {
+            wait = wait.min(ui.prefix_delay.saturating_sub(elapsed));
+        }
+        if !ui.prefix_timeout.is_zero() {
+            wait = wait.min(ui.prefix_timeout.saturating_sub(elapsed));
+        }
     }
     if let Some(since) = ui.busy {
         wait = wait.min(Duration::from_millis(
@@ -567,6 +574,8 @@ fn apply_event(ui: &mut Ui, event: Event, decision: Option<&mut Instant>) -> &'s
             kind
         }
         Event::Resize(..) => {
+            ui.feed_width = 0;
+            ui.rebuild_tree();
             ui.detail.selection = None;
             ui.dirty = true;
             ui.redraw = true;
@@ -586,6 +595,11 @@ fn apply_event(ui: &mut Ui, event: Event, decision: Option<&mut Instant>) -> &'s
             "focus"
         }
         Event::FocusLost => {
+            if !ui.prefix.is_empty() {
+                ui.prefix.clear();
+                ui.show_prefix = false;
+                ui.dirty = true;
+            }
             ui.dwell.focus(false);
             ui.action_on("focus", vec![], "false");
             "focus"

@@ -206,7 +206,7 @@ fn keyset_orders_are_stable_for_ties_and_missing_values() -> Result<()> {
         ("fetched", [1, 2, 3, 4, 5, 6]),
         ("updated", [1, 2, 3, 4, 5, 6]),
         ("score", [3, 1, 4, 6, 2, 5]),
-        ("published", [2, 5, 6, 1, 3, 4]),
+        ("published", [6, 2, 5, 1, 3, 4]),
         ("title", [1, 3, 5, 6, 2, 4]),
         ("feed", [3, 4, 6, 1, 2, 5]),
     ] {

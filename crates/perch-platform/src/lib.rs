@@ -101,12 +101,26 @@ fn secret_error() -> io::Error {
     io::Error::new(ErrorKind::PermissionDenied, "credential unavailable")
 }
 
+#[cfg(all(feature = "system-keyring", windows))]
+use keyring::Entry;
+#[cfg(all(feature = "system-keyring", unix))]
+use keyring_core::Entry;
+
 #[cfg(feature = "system-keyring")]
-fn key(id: &str) -> io::Result<keyring::Entry> {
+fn key(id: &str) -> io::Result<Entry> {
     if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
         return Err(invalid_reference());
     }
-    keyring::Entry::new("Perch", id).map_err(|_| secret_error())
+    #[cfg(windows)]
+    let entry = Entry::new("Perch", id);
+    // The v4 convenience API caches even failed initialization. A desktop
+    // Secret Service may start or restart after the first request.
+    #[cfg(unix)]
+    let entry = zbus_secret_service_keyring_store::Store::new().and_then(|store| {
+        let store: std::sync::Arc<keyring_core::CredentialStore> = store;
+        Entry::new_in_store(&store, "Perch", id)
+    });
+    entry.map_err(|_| secret_error())
 }
 
 /// Resolve a secret from `keyring:ID`, `env:NAME` or an explicitly configured
