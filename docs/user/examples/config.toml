@@ -30,11 +30,12 @@ hide_empty = false
 [ui.datetime]
 timezone = "local"
 article_list = "%Y-%m-%d %H:%M"
-article_detail = "%Y-%m-%d %H:%M:%S %:z"
+article_detail = "%Y-%m-%d %H:%M:%S"
 
 [ui.mouse]
 enabled = true
 scroll_lines = 3
+list_scroll_lines = 1
 
 [ui.keybindings]
 guide_delay = "300ms"

@@ -29,3 +29,4 @@
 - [ADR 006 — 日常操作の確認と記事の読みやすさ](006-reader-workflow.md)
 
 - [ADR 007 — Preview と Reader の描画に Ratatui の標準機能を使う](007-reader-widgets.md)
+- [ADR 008 — 一覧、購読追加と本文のマウス操作](008-reader-interaction.md)

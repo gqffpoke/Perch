@@ -445,9 +445,19 @@ impl Document {
                             "img" => {
                                 let number = b.link(base.as_ref(), e.attr("src"), true);
                                 let alt = clean(e.attr("alt").unwrap_or("image"));
+                                let start = b.current.text.len() + 1;
                                 b.special(&format!(" [Image: {alt}]"));
+                                if let Some(target) = b.active.or(number) {
+                                    let end = b.current.text.len();
+                                    b.current.links.push((start..end, target));
+                                }
                                 if let Some(n) = number {
                                     b.number(n);
+                                    if let Some(target) = b.active
+                                        && let Some(last) = b.current.links.last_mut()
+                                    {
+                                        last.1 = target;
+                                    }
                                 }
                             }
                             "ul" | "ol" => {

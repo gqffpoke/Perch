@@ -46,7 +46,8 @@ fn assert_second_frame(reader: &mut Reader, read: bool) -> u64 {
         let badge = |title: &str, expected: u64| {
             screen.rows(0, COLS / 5).any(|line| {
                 line.contains(title)
-                    && line.split_whitespace().last() == Some(expected.to_string().as_str())
+                    && line.split(" / ").next().unwrap().split_whitespace().last()
+                        == Some(expected.to_string().as_str())
             })
         };
         if rows[0].contains("2/8")

@@ -271,7 +271,7 @@
       "description": "Display and local-calendar policy.",
       "properties": {
         "article_detail": {
-          "default": "%Y-%m-%d %H:%M:%S %:z",
+          "default": "%Y-%m-%d %H:%M:%S",
           "description": "Absolute Chrono format for detailed dates.",
           "type": "string"
         },
@@ -397,9 +397,17 @@
           "description": "Enable terminal mouse capture.",
           "type": "boolean"
         },
+        "list_scroll_lines": {
+          "default": 1,
+          "description": "Move list items per notch.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
         "scroll_lines": {
           "default": 3,
-          "description": "Scroll rows per notch.",
+          "description": "Scroll body rows per notch.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -716,7 +724,7 @@
         "datetime": {
           "$ref": "#/$defs/DateTime",
           "default": {
-            "article_detail": "%Y-%m-%d %H:%M:%S %:z",
+            "article_detail": "%Y-%m-%d %H:%M:%S",
             "article_list": "%Y-%m-%d %H:%M",
             "timezone": "local"
           },
@@ -753,6 +761,7 @@
           "$ref": "#/$defs/Mouse",
           "default": {
             "enabled": true,
+            "list_scroll_lines": 1,
             "scroll_lines": 3
           },
           "description": "Terminal pointer input."
@@ -955,7 +964,7 @@
         },
         "confirm_quit": true,
         "datetime": {
-          "article_detail": "%Y-%m-%d %H:%M:%S %:z",
+          "article_detail": "%Y-%m-%d %H:%M:%S",
           "article_list": "%Y-%m-%d %H:%M",
           "timezone": "local"
         },
@@ -972,6 +981,7 @@
         },
         "mouse": {
           "enabled": true,
+          "list_scroll_lines": 1,
           "scroll_lines": 3
         },
         "sidebar": {

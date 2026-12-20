@@ -144,6 +144,7 @@ pub(super) struct Detail {
     pub spotlight: Option<i64>,
     pub find: String,
     pub selection: Option<(TextPoint, TextPoint)>,
+    pub pressed_url: bool,
     pub pressed_link: Option<(TextPoint, usize)>,
 }
 #[derive(Debug, Default)]
@@ -268,6 +269,9 @@ pub(super) struct Ui {
     pub redraw: bool,
     pub quit: bool,
     pub last_click: Option<(u16, u16, Instant)>,
+    pub hover: &'static str,
+    pub thumb_offset: u16,
+    pub pointer_anchor: Option<(i64, usize, Option<u64>)>,
     pub drag: &'static str,
     pub preview_at: Option<Instant>,
     pub restore_offset: usize,
@@ -400,6 +404,9 @@ impl Ui {
             redraw: false,
             quit: false,
             last_click: None,
+            hover: "",
+            thumb_offset: 0,
+            pointer_anchor: None,
             drag: "",
             preview_at: None,
             restore_offset: 0,
@@ -844,6 +851,7 @@ impl Ui {
         self.list(0, 0, false);
     }
     pub fn scope(&mut self, index: usize) {
+        self.reveal_feed = None;
         self.scope_at = None;
         if let Some(src) = self.tree.get(index) {
             self.source = src.clone();
@@ -903,6 +911,8 @@ impl Ui {
         };
         let mut tree = builtins();
         tree[0].unread = self.page.unread;
+        tree[1].unread = self.page.unread;
+        tree[1].visible = self.page.visible;
         // Merge explicit counts and inferred ancestors before sorting. Pinning
         // a descendant promotes the branch without splitting its siblings.
         let mut groups = std::collections::BTreeMap::<Vec<String>, Vec<Source>>::new();
@@ -1096,6 +1106,7 @@ impl Ui {
         }
     }
     pub fn clear_selection(&mut self) {
+        self.pointer_anchor = None;
         self.anchor = None;
         self.picked.clear();
         self.range = None;
@@ -1122,6 +1133,42 @@ impl Ui {
                     .collect();
             }
         }
+    }
+    /// Extend the existing selection without expanding a large snapshot into individual IDs.
+    pub fn add_pointer_range(&mut self, base: usize) {
+        let end = self.selection_start();
+        let (mut lo, mut hi) = (base.min(end), base.max(end));
+        if self.page.snapshot.is_none() {
+            self.picked.extend(
+                self.page.rows[lo..=hi]
+                    .iter()
+                    .filter(|r| !r.removed)
+                    .map(|r| r.id),
+            );
+            return;
+        }
+        if let Some((a, b)) = self.range {
+            if a > hi.saturating_add(1) || lo > b.saturating_add(1) {
+                // The bulk protocol accepts one continuous range plus sparse overrides.
+                if hi - lo + self.included.len() < 4096 {
+                    self.included.extend(lo..=hi);
+                    return;
+                }
+                if b - a + self.included.len() >= 4096 {
+                    self.toast("Selection too large", true);
+                    return;
+                }
+                self.included
+                    .extend((a..=b).filter(|i| !self.excluded.contains(i)));
+                self.excluded.clear();
+            } else {
+                self.excluded.retain(|i| !(lo..=hi).contains(i));
+                lo = lo.min(a);
+                hi = hi.max(b);
+            }
+        }
+        self.included.retain(|i| !(lo..=hi).contains(i));
+        self.range = Some((lo, hi));
     }
     pub fn selection_start(&self) -> usize {
         if self.page.snapshot.is_some() {
@@ -1519,6 +1566,26 @@ impl Ui {
         if let Some((name, ids, value)) = action
             && !matches!(response, Response::Panel { .. } | Response::FeedChoices(_))
         {
+            if name == "feed_add"
+                && let Response::FeedPlaced(id) = &response
+            {
+                self.source = Source {
+                    feed: Some(*id),
+                    title: "Subscription".into(),
+                    ..Default::default()
+                };
+                self.filter.clear();
+                self.search_restore = None;
+                self.page.rows.clear();
+                self.page.snapshot = None;
+                self.page.total = None;
+                self.displayed_title = None;
+                self.index = 0;
+                self.offset = 0;
+                self.preview_serial = self.preview_serial.wrapping_add(1);
+                self.preview_at = None;
+                self.detail = Detail::default();
+            }
             self.reflect(name, ids, value);
             // A subsequent quick return to a manually unread article needs its
             // authoritative epoch; never infer it from an optimistic UI delta.
@@ -2032,6 +2099,7 @@ impl Ui {
         if self.current().map(|r| (r.id, r.updated)) != before {
             self.selected();
         }
+        self.page.visible = p.visible;
         self.page.sources = p.sources;
         let badges_finished = self.page.unread_counts_pending && !p.unread_counts_pending;
         self.page.unread_counts_pending = p.unread_counts_pending;

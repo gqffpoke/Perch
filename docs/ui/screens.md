@@ -3,15 +3,16 @@
 起動時は All Unread、公開日時の降順（欠損時は初回取得日時）、中央にフォーカス。スプラッシュなし。160×45を基準に、左20%、中央40%、右40%。最小幅22/36/40列と境界を確保できなければプレビューから畳む。横並び、左＋上下、2ペイン、単一を選べる。フォーカス・選択記事を保持。
 
 ```text
-Feeds             │ All Unread                         │ Preview
-All Unread    128 │ ● ★ 2026-12-16 09:32  Rust release │ Rust release
-Starred        24 │ ●   2026-12-16 09:25  非同期処理   │ Rust Blog
-Read Later     12 │ ↻   2026-12-16 09:10  Update       │ 2026-12-16 09:32:15 +09:00
-Updated         4 │                                    │
-Smart Feeds       │                                    │ Article body …
-Pinned            │                                    │
-Feeds / Tags      │                                    │
-Hidden / Archived │                                    │
+             Feeds              │               All Unread            1/128 │ Rust release
+  All Unread                128 │>● ★ 2026-12-16 09:32  Rust release       │ Rust Blog
+  All Articles      128 / 1,234 │ ●   2026-12-16 09:25  Async processing   │ Published 2026-12-16 09:32:15 · Fetched 2026-12-16 09:33:00
+  Starred                    24 │ ↻   2026-12-16 09:10  Update             │ https://example.org/rust/release
+  Read Later                 12 │                                          │ ───────────────────────────────────────────────────────────
+  Updated                     4 │                                          │ # Release notes
+  Hidden                        │                                          │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Archived                      │                                          │
+  ▾ Development      12 /   350 │                                          │ Article body …
+      Rust Blog       8 /   120 │                                          │
 128 unread | 12 new | Last refresh 2026-12-16 09:45:02 | NORMAL
 ?:Help  Enter:Open  o:Browser  m:Read  R:Reload  q:Quit
 ```
@@ -38,7 +39,7 @@ Hidden / Archived │                                    │
 | 初回 | No subscriptions yet · a Add · i Import · , Settings | 明示追加。サンプルなし |
 | 未読なし | No unread articles · Last refresh · Next refresh | Rで再構築 |
 | 追加 | URL → 必要時のみ候補選択 → Folder | [配置の確定で追加](reader-workflow.md#確認と追加) |
-| Reader | Title / Published / Fetched / Body / Links | Enterで既読、Escで位置復元 |
+| Reader | Title / Published / Fetched / URL / Body / Links | Enterで既読、Escで位置復元 |
 | 全体検索 | Search > is:unread · Showing 1–50 of … | 補完、履歴、キャンセル |
 | 絞り込み | Filter > tag:rust | 現在の範囲を維持 |
 | タグ | Edit tags · [✓] All · [-] Some · [ ] None | Space変更、Enter差分適用 |

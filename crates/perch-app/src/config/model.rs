@@ -165,7 +165,7 @@ settings! {
         /// Absolute Chrono format for rows.
         article_list:String="%Y-%m-%d %H:%M".into(),
         /// Absolute Chrono format for detailed dates.
-        article_detail:String="%Y-%m-%d %H:%M:%S %:z".into()
+        article_detail:String="%Y-%m-%d %H:%M:%S".into()
     }
 }
 settings! {
@@ -173,8 +173,10 @@ settings! {
     Mouse {
         /// Enable terminal mouse capture.
         enabled:bool=true,
-        /// Scroll rows per notch.
-        scroll_lines:u16=3
+        /// Scroll body rows per notch.
+        scroll_lines:u16=3,
+        /// Move list items per notch.
+        list_scroll_lines:u16=1
     }
 }
 settings! {

@@ -1144,10 +1144,17 @@ impl Store {
         &self,
         cancel: Arc<AtomicBool>,
     ) -> Result<crate::UnreadCounts> {
-        self.with_scan(cancel, None, |cancel, _| self.collect_unread(cancel))
+        self.with_scan(cancel, None, |cancel, _| self.collect_unread(cancel, false))
     }
 
-    fn collect_unread(&self, cancel: &AtomicBool) -> Result<crate::UnreadCounts> {
+    /// Count unread and visible articles together on a background reader.
+    ///
+    /// # Errors
+    /// Returns database errors or [Error::Cancelled].
+    pub fn sidebar_counts(&self, cancel: Arc<AtomicBool>) -> Result<crate::UnreadCounts> {
+        self.with_scan(cancel, None, |cancel, _| self.collect_unread(cancel, true))
+    }
+    fn collect_unread(&self, cancel: &AtomicBool, visible: bool) -> Result<crate::UnreadCounts> {
         use std::collections::HashMap;
         #[derive(Default)]
         struct Counter {
@@ -1276,6 +1283,36 @@ impl Store {
         }
         drop(rows);
         drop(stmt);
+        if visible {
+            let mut all = Counter::default();
+            let mut totals = (0..ancestors.len())
+                .map(|_| Counter::default())
+                .collect::<Vec<_>>();
+            let mut direct = HashMap::<i64, Counter>::new();
+            let mut stmt=self.db.prepare_cached("SELECT e.article_id,e.feed_id FROM feed_entries e INDEXED BY delivery_feed_cover CROSS JOIN article_states s ON s.article_id=e.article_id WHERE s.hidden=0 ORDER BY e.article_id")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(Error::Cancelled);
+                }
+                let id = row.get(0)?;
+                let feed = row.get(1)?;
+                if let Some(place) = placements.get(&feed).filter(|p| !p.archived) {
+                    all.add(id);
+                    direct.entry(feed).or_default().add(id);
+                    for &slot in &place.ancestors {
+                        totals[slot].add(id);
+                    }
+                }
+            }
+            out.visible = all.count;
+            out.visible_feeds = direct.into_iter().map(|(id, c)| (id, c.count)).collect();
+            out.visible_folders = ancestors
+                .iter()
+                .zip(totals)
+                .map(|((path, _), c)| (path.clone(), c.count))
+                .collect();
+        }
         drop(snapshot);
         for (feed, location) in placements {
             if location.direct.count > 0 {

@@ -173,6 +173,12 @@ pub enum Change {
 /// Distinct unread articles by subscription, folder (including descendants) and smart view.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UnreadCounts {
+    /// Visible articles in live subscriptions, including read articles.
+    pub visible: i64,
+    /// Visible counts by subscription.
+    pub visible_feeds: std::collections::BTreeMap<i64, i64>,
+    /// Distinct visible counts by ancestor path.
+    pub visible_folders: std::collections::BTreeMap<String, i64>,
     pub total: i64,
     pub feeds: std::collections::BTreeMap<i64, i64>,
     pub folders: std::collections::BTreeMap<String, i64>,

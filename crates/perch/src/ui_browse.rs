@@ -329,6 +329,7 @@ impl Backend {
             snapshot: Some(token),
             building,
             sources: sidebar.sources,
+            visible: sidebar.visible,
             unread: sidebar.unread,
             unread_counts_pending: sidebar.unread_counts_pending,
             last_refresh: sidebar.last,

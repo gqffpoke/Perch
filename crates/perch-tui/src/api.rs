@@ -104,6 +104,8 @@ pub struct Source {
     pub path: Vec<String>,
     /// Distinct unread count.
     pub unread: usize,
+    /// Visible article count once the background summary is ready.
+    pub visible: Option<usize>,
     /// Shown above the rest of the tree.
     pub pinned: bool,
     /// Paused subscription.
@@ -126,6 +128,8 @@ pub struct Page {
     pub building: bool,
     /// Feeds, optional smart feeds, tags and archive. UI adds built-in filters.
     pub sources: Vec<Source>,
+    /// Distinct visible articles across live subscriptions.
+    pub visible: Option<usize>,
     /// Global unread count.
     pub unread: usize,
     /// Source badges are temporary while the hierarchy's unread counts load.

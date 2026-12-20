@@ -116,7 +116,7 @@ impl Summaries {
             let stop = cancelled.clone();
             if let Ok(task) = thread::Builder::new()
                 .name("perch-unread-summary".into())
-                .spawn(move || Store::reader(path)?.unread_counts_with_cancel(stop))
+                .spawn(move || Store::reader(path)?.sidebar_counts(stop))
             {
                 self.running = Some(Worker {
                     generation,

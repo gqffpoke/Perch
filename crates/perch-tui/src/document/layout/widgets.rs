@@ -69,6 +69,9 @@ impl Layout {
                 Panel::new().border_style(if b.code { look.code_fence } else { look.border });
             match &b.kind {
                 Kind::Rule(heavy) => {
+                    if self.len() > area.height as usize {
+                        inner.width = inner.width.saturating_sub(1);
+                    }
                     f.render_widget(
                         border.borders(Borders::TOP).border_type(if *heavy {
                             BorderType::Thick
@@ -167,6 +170,13 @@ impl Layout {
                         } else {
                             Modifier::BOLD
                         };
+                        if s == 0 && rect.x > inner.x {
+                            let prefix = format!("{} ", "#".repeat(level as usize));
+                            f.render_widget(
+                                Span::styled(prefix, style.add_modifier(modifier)),
+                                Rect::new(inner.x, row.y, rect.x - inner.x, 1),
+                            );
+                        }
                         f.render_widget(
                             Paragraph::new(line).style(style.add_modifier(modifier)),
                             rect,

@@ -83,6 +83,14 @@ A change from `manual` to a regular interval computes a new due time from the la
 
 `article batch read 10 11 --dry-run` previews target changes. If a batch exceeds the Undo budget, Perch will not apply it without explicit consent. For an intentional non-reversible CLI run, add `--without-undo --yes` to `article batch`; do not combine it with `--dry-run`. Delete suppresses reimport; `--forget` removes that protection. These operations require `--yes`. Do not use them as substitutes for hiding a story.
 
+## Mouse and reader controls
+
+The wheel moves one item per event in Feeds and Articles (`ui.mouse.list_scroll_lines`) and three lines in Preview and Reader (`ui.mouse.scroll_lines`). Existing `scroll_lines` overrides now affect only the body. In Articles, Ctrl-click toggles items, Shift-click selects a range, and Ctrl+Shift-click adds a range when the terminal forwards the modifiers. Press Esc to clear the selection.
+
+Feeds shows unread and total counts for visible articles. Narrow panes show only unread counts or omit counts. Adding a subscription in the TUI selects it and loads its articles.
+
+Click the URL below the dates to open the article. Click an image label to open its enclosing link or the image itself. Drag the scrollbar thumb or click the track to page through long articles. Detailed dates omit the UTC offset by default. Add ` %:z` to `ui.datetime.article_detail` to restore it. Custom formats now keep date labels when space permits.
+
 ## Automatic read marking
 
 **Enabled by default, even on existing profiles.** In the article list, move to an unread story with the keyboard or scroll wheel, or click its row. Keep the same story selected for 3 seconds and Perch marks just that story read. You do not have to press another key. Moving from A to B and back to A starts a fresh wait for A. Moving the pointer without selecting a row does nothing.

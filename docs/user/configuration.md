@@ -69,7 +69,7 @@ A null default means the setting is absent, not a literal TOML `null`.
 | `ui.articles.order` | `"desc"` | asc or desc. |
 | `ui.articles.sort` | `"published"` | Default sort field. |
 | `ui.confirm_quit` | `true` | Ask before exiting the main screen. |
-| `ui.datetime.article_detail` | `"%Y-%m-%d %H:%M:%S %:z"` | Absolute Chrono format for detailed dates. |
+| `ui.datetime.article_detail` | `"%Y-%m-%d %H:%M:%S"` | Absolute Chrono format for detailed dates. |
 | `ui.datetime.article_list` | `"%Y-%m-%d %H:%M"` | Absolute Chrono format for rows. |
 | `ui.datetime.timezone` | `"local"` | local, UTC, or an IANA time zone such as Asia/Tokyo. |
 | `ui.guide` | `true` | Show key hints. |
@@ -80,7 +80,8 @@ A null default means the setting is absent, not a literal TOML `null`.
 | `ui.layout.preview_width` | `"40%"` | Preferred preview width, in columns or as a percentage. |
 | `ui.layout.sidebar_width` | `"20%"` | Preferred tree width, in columns or as a percentage. |
 | `ui.mouse.enabled` | `true` | Enable terminal mouse capture. |
-| `ui.mouse.scroll_lines` | `3` | Scroll rows per notch. |
+| `ui.mouse.list_scroll_lines` | `1` | Move list items per notch. |
+| `ui.mouse.scroll_lines` | `3` | Scroll body rows per notch. |
 | `ui.sidebar.hide_empty` | `false` | Hide subscriptions with no unread items. |
 | `ui.status` | `true` | Show the status bar. |
 | `ui.theme` | `"terminal"` | Built-in or custom theme name. |

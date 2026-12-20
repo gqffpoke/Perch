@@ -260,8 +260,8 @@ impl ConfigSet {
             &["off", "error", "warn", "info", "debug", "trace"],
         )?;
         ensure(
-            ui.mouse.scroll_lines > 0,
-            "ui.mouse.scroll_lines must be positive",
+            ui.mouse.scroll_lines > 0 && ui.mouse.list_scroll_lines > 0,
+            "ui.mouse.scroll_lines and ui.mouse.list_scroll_lines must be positive",
         )?;
         sort_order(&ui.articles.sort, &ui.articles.order)?;
         ensure(

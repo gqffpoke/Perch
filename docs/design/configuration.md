@@ -36,7 +36,11 @@ auto_mark_read_delay = "3s"
 [ui.datetime]
 timezone = "local"
 article_list = "%Y-%m-%d %H:%M"
-article_detail = "%Y-%m-%d %H:%M:%S %:z"
+article_detail = "%Y-%m-%d %H:%M:%S"
+
+[ui.mouse]
+scroll_lines = 3
+list_scroll_lines = 1
 [storage]
 retention = "90d"
 [cache]
@@ -75,3 +79,7 @@ serde・tomlで型付き検証、toml_editでコメントを保持。ファイ�
 [受け入れ仕様](../ui/reader-workflow.md)の既定値は上記の仕様例に従う。confirm_quit は次回の終了要求から適用。guide_delay の 0s は即時、timeout の 0s は無期限。正の timeout では guide_delay がそれ未満であること。時間は次のコンボから適用。feed_max_width は端末表示列の上限で0は非表示。列幅とテーマは再描画時に反映する。
 
 全組み込みテーマで subdued（補助文字）、border（境界線）、preview_metadata（日時）、preview_continuation（本文右端のスクロールバー）、code_fence（コード枠と言語名）、table_header（表見出し）を分ける。専用指定、明示された対応共通指定、継承元の専用指定、既定の順。日時は補助文字より控えめにし、高コントラストでは視認性を優先する。
+
+## 第2回レビューによる互換性の変更
+
+既存の ui.mouse.scroll_lines は Preview と Reader の本文行数。Feeds と Articles は ui.mouse.list_scroll_lines（既定1、正の整数）を使う。いずれも端末イベント単位。既存ファイルは変更しない。ui.datetime.article_detail の既定から時差表記を除いた。明示書式でも幅に応じて公開・取得ラベルを付ける。時差を表示するには書式末尾に ` %:z` を指定する。

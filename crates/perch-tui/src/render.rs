@@ -22,8 +22,32 @@ pub(super) struct Geometry {
     pub articles: Rect,
     pub preview: Rect,
     pub body: Rect,
+    pub url: Rect,
+    pub thumb: Rect,
 }
 impl Geometry {
+    pub fn divider(self, x: u16, y: u16) -> &'static str {
+        if !self.content.contains((x, y).into()) {
+            return "";
+        }
+        if !self.feeds.is_empty() && x == self.feeds.right() {
+            "side"
+        } else if !self.preview.is_empty()
+            && !self.articles.is_empty()
+            && self.preview.x > self.articles.x
+            && x == self.articles.right()
+        {
+            "right"
+        } else if !self.articles.is_empty()
+            && self.preview.y > self.articles.y
+            && y == self.articles.bottom()
+            && x >= self.articles.x
+        {
+            "bottom"
+        } else {
+            ""
+        }
+    }
     pub fn compute(rect: Rect, view: &View, reader: bool) -> Self {
         let mut result = Self {
             content: rect,
@@ -118,7 +142,7 @@ impl Look {
         let mut out = Self {
             zone: val("/ui/datetime/timezone", "local").parse().ok(),
             short: val("/ui/datetime/article_list", "%Y-%m-%d %H:%M"),
-            long: val("/ui/datetime/article_detail", "%Y-%m-%d %H:%M:%S %:z"),
+            long: val("/ui/datetime/article_detail", "%Y-%m-%d %H:%M:%S"),
             icons: val("/ui/icons", "unicode"),
             ..Default::default()
         };
@@ -310,7 +334,7 @@ fn put(f: &mut Frame<'_>, area: Rect, row: u16, txt: impl AsRef<str>, style: Sty
         Rect::new(area.x, area.y + row, area.width, 1),
     );
 }
-fn title(f: &mut Frame<'_>, area: Rect, label: &str, focus: bool, look: &Look) {
+fn title(f: &mut Frame<'_>, area: Rect, label: &str, right: &str, focus: bool, look: &Look) {
     let p = if focus {
         look.icon("▸", ">", "▶")
     } else {
@@ -320,7 +344,18 @@ fn title(f: &mut Frame<'_>, area: Rect, label: &str, focus: bool, look: &Look) {
         f,
         area,
         0,
-        format!("{p} {label}"),
+        {
+            let width = area.width as usize;
+            let label = clip(label, 0, width.saturating_sub(3 + right.width()));
+            let x = (width.saturating_sub(label.width()) / 2)
+                .min(width.saturating_sub(label.width() + right.width() + 1))
+                .max(2);
+            columns(
+                &format!("{p}{}{label}", " ".repeat(x - 1)),
+                right,
+                area.width,
+            )
+        },
         if focus { look.focus } else { look.accent },
     );
 }
@@ -339,15 +374,29 @@ fn columns(left: &str, right: &str, width: u16) -> String {
     )
 }
 
+fn grouped(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
 fn tree(ui: &mut Ui, f: &mut Frame<'_>) {
     let area = ui.view.geo.feeds;
     if area.is_empty() {
         return;
     }
     let look = &ui.view.look;
-    title(f, area, "Feeds", ui.view.focus == Focus::Feeds, look);
+    title(f, area, "Feeds", "", ui.view.focus == Focus::Feeds, look);
     let height = area.height.saturating_sub(1) as usize;
     fit(ui.nav, &mut ui.view.nav_top, height);
+    let u = grouped(ui.page.unread).len();
+    let v = grouped(ui.page.visible.unwrap_or_default()).len();
+    let width = area.width as usize;
     for (i, s) in ui
         .tree
         .iter()
@@ -378,8 +427,15 @@ fn tree(ui: &mut Ui, f: &mut Frame<'_>) {
             indicator,
             clean(&s.title)
         );
-        let count = if s.unread > 0 {
+        let full = i == 1 || s.feed.is_some() || s.query.starts_with("folder:");
+        let count = if full && width >= u + v + 17 {
+            let unread = grouped(s.unread);
+            let total = s.visible.map(grouped).unwrap_or_else(|| "…".into());
+            format!("{unread:>u$} / {total:>v$} ")
+        } else if !full && s.unread > 0 {
             format!("{} ", s.unread)
+        } else if s.unread > 0 && width >= u + 6 {
+            format!("{} ", grouped(s.unread))
         } else {
             String::new()
         };
@@ -402,6 +458,17 @@ fn tree(ui: &mut Ui, f: &mut Frame<'_>) {
                 look.base
             },
         );
+        if full && s.unread == 0 && !count.is_empty() && i != ui.nav {
+            f.buffer_mut().set_style(
+                Rect::new(
+                    area.right() - count.width() as u16,
+                    area.y + 1 + (i - ui.view.nav_top) as u16,
+                    count.width() as u16,
+                    1,
+                ),
+                look.subdued,
+            );
+        }
     }
 }
 fn articles(ui: &mut Ui, f: &mut Frame<'_>) {
@@ -428,11 +495,8 @@ fn articles(ui: &mut Ui, f: &mut Frame<'_>) {
     title(
         f,
         area,
-        &columns(
-            &head,
-            &format!("{pos}/{total} "),
-            area.width.saturating_sub(2),
-        ),
+        &head,
+        &format!("{pos}/{total} "),
         ui.view.focus == Focus::Articles,
         look,
     );
@@ -444,6 +508,22 @@ fn articles(ui: &mut Ui, f: &mut Frame<'_>) {
             put(f, area, y, "  Loading articles…", look.accent);
         } else if ui.order_unavailable() {
             put(f, area, y, "  Results incomplete · R Retry", look.warning);
+        } else if let Some(id) = ui.source.feed
+            && ui.filter.is_empty()
+        {
+            let failed = ui
+                .page
+                .sources
+                .iter()
+                .any(|s| s.feed == Some(id) && s.error.is_some());
+            let (msg, style) = if failed {
+                ("  Failed to fetch articles", look.warning)
+            } else if ui.updating {
+                ("  Fetching articles…", look.accent)
+            } else {
+                ("  No articles", look.accent)
+            };
+            put(f, area, y, msg, style);
         } else if ui.page.sources.is_empty() && ui.filter.is_empty() {
             put(f, area, y, "  No subscriptions yet", look.accent);
             put(
@@ -625,13 +705,6 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
     }
     let look = &ui.view.look;
     let d = &mut ui.detail;
-    title(
-        f,
-        area,
-        if d.reader { "Reader" } else { "Preview" },
-        d.reader || ui.view.focus == Focus::Preview,
-        look,
-    );
     let Some(a) = d.value.as_ref() else {
         if ui.page.rows.get(ui.index).is_some_and(|r| r.removed) && d.spotlight.is_none() {
             put(f, area, 2, "  Article no longer available", look.warning);
@@ -647,7 +720,12 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
     let width = area.width - 2;
     let mut title = clean(&a.row.title);
     let mut titles = Vec::new();
-    let limit = area.height.saturating_sub(4).clamp(1, 3);
+    let url = clean(&a.url);
+    let has_url = !url.is_empty() && width >= 8 && area.height >= 6;
+    let limit = area
+        .height
+        .saturating_sub(6 + u16::from(has_url))
+        .clamp(1, 3);
     for i in 0..limit {
         let more = title.width() > width as usize;
         let last = more && i + 1 == limit;
@@ -662,15 +740,21 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
         }
         title = title[piece.len()..].trim_start().to_owned();
     }
-    let padding = u16::from(area.height >= 5);
+
     let title_height = titles.len() as u16;
-    let mut start = padding + title_height;
+    let mut start = title_height;
     f.render_widget(
-        Paragraph::new(titles.into_iter().map(Line::from).collect::<Vec<_>>())
-            .style(look.accent.add_modifier(Modifier::BOLD)),
-        Rect::new(area.x + 1, area.y + padding, width, title_height),
+        Paragraph::new(titles.into_iter().map(Line::from).collect::<Vec<_>>()).style(
+            if d.reader || ui.view.focus == Focus::Preview {
+                look.accent
+            } else {
+                look.base
+            }
+            .add_modifier(Modifier::BOLD),
+        ),
+        Rect::new(area.x + 1, area.y, width, title_height),
     );
-    if area.height >= start + 6 {
+    if area.height >= start + 6 + u16::from(has_url) {
         put(
             f,
             area,
@@ -683,25 +767,10 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
             look.subdued,
         );
         start += 1;
-        let custom = ui
-            .options
-            .config
-            .pointer("/ui/datetime/article_detail")
-            .is_some();
+    }
+    if area.height >= start + 5 + u16::from(has_url) {
         let fetched = look.date(a.row.fetched, true);
-        let date = if custom {
-            if let Some(t) = a.row.published {
-                let published = look.date(t, true);
-                let both = format!("{published} · {fetched}");
-                if both.width() <= width as usize {
-                    both
-                } else {
-                    published
-                }
-            } else {
-                fetched
-            }
-        } else if let Some(t) = a.row.published {
+        let date = if let Some(t) = a.row.published {
             let published = look.date(t, true);
             let p_short = look.formatted_date(t, "%m/%d %H:%M");
             let f_short = look.formatted_date(a.row.fetched, "%m/%d %H:%M");
@@ -740,6 +809,19 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
             start += 1;
         }
     }
+    if has_url {
+        let shown = if url.width() > width as usize {
+            format!("{}…", clip(&url, 0, width as usize - 1))
+        } else {
+            url
+        };
+        ui.view.geo.url = Rect::new(area.x + 1, area.y + start, shown.width() as u16, 1);
+        f.render_widget(
+            Span::styled(shown, look.accent.add_modifier(Modifier::UNDERLINED)),
+            ui.view.geo.url,
+        );
+        start += 1;
+    }
     if area.height >= start + 4 {
         f.render_widget(
             Block::new()
@@ -777,6 +859,17 @@ fn detail(ui: &mut Ui, f: &mut Frame<'_>) {
             Rect::new(body.right(), body.y, 1, body.height),
             &mut state,
         );
+        // Read the rendered thumb to keep hit testing aligned with Ratatui rounding.
+        for y in body.y..body.bottom() {
+            if f.buffer_mut()[(body.right(), y)].symbol() == "█" {
+                let thumb = &mut ui.view.geo.thumb;
+                if thumb.is_empty() {
+                    *thumb = Rect::new(body.right(), y, 1, 1);
+                } else {
+                    thumb.height += 1;
+                }
+            }
+        }
     }
     if d.layout.len() == 0 {
         put(
@@ -1137,18 +1230,29 @@ pub(super) fn render(ui: &mut Ui, f: &mut Frame<'_>) {
     ui.view.geo = Geometry::compute(content, &ui.view, ui.detail.reader);
     let g = ui.view.geo;
     f.render_widget(Block::new().style(l.base), area);
-    for x in [g.feeds.right(), g.articles.right()] {
+    let border = |name| {
+        if ui.drag == name || (ui.drag.is_empty() && ui.hover == name) {
+            l.accent
+        } else {
+            l.border
+        }
+    };
+    for (x, name) in [(g.feeds.right(), "side"), (g.articles.right(), "right")] {
         if x > 0 && x < area.right() {
             let divider = Rect::new(x, content.y, 1, content.height);
             f.render_widget(
-                Block::new().borders(Borders::LEFT).border_style(l.border),
+                Block::new()
+                    .borders(Borders::LEFT)
+                    .border_style(border(name)),
                 divider,
             );
         }
     }
     if g.preview.y > g.articles.y && !g.articles.is_empty() {
         f.render_widget(
-            Block::new().borders(Borders::TOP).border_style(l.border),
+            Block::new()
+                .borders(Borders::TOP)
+                .border_style(border("bottom")),
             Rect::new(g.articles.x, g.articles.bottom(), g.articles.width, 1),
         );
     }

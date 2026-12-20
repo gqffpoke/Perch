@@ -48,6 +48,7 @@ impl Block {
     fn inset(&self, width: usize, start: usize) -> usize {
         let quote = self.quote.min(width.saturating_sub(6) / 2) * 2;
         let extra = match self.kind {
+            Kind::Heading(level) => (level as usize + 1).min(width.saturating_sub(quote + 3)),
             Kind::Item(n) if start > 0 && n + quote + 3 < width => n,
             _ if self.code && width >= quote + 10 => 2,
             _ if self.code && width >= quote + 5 => 1,

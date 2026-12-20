@@ -1102,11 +1102,19 @@ fn rebuild_large_unread(reader: &mut Reader, unread: usize, starred: usize) {
     // Both group changes render different headers, so a previous rank cannot
     // satisfy the wait while the worker is still materializing a view.
     reader.send("gs");
-    reader.expect("▸ Starred");
+    reader.wait_screen("Starred header", |s| {
+        s.lines()
+            .next()
+            .is_some_and(|h| h.contains("Starred") && h.contains('▸'))
+    });
     // The scope name can change before its first committed page arrives.
     reader.expect_rank(usize::from(starred > 0), starred);
     reader.send("gu");
-    reader.expect("▸ All Unread");
+    reader.wait_screen("All Unread header", |s| {
+        s.lines()
+            .next()
+            .is_some_and(|h| h.contains("All Unread") && h.contains('▸'))
+    });
     reader.expect_rank(1, unread);
 }
 
@@ -1410,7 +1418,8 @@ fn synthetic_body(screen: &str) -> bool {
 }
 
 fn reader_headline(header: &str, first_row: &str) -> Option<String> {
-    (header.trim() == "▸ Reader").then(|| first_row.trim().to_owned())
+    (!header.contains('│') && !header.trim().is_empty() && !first_row.contains('│'))
+        .then(|| header.trim().to_owned())
 }
 
 fn selected_headline(first_row: &str) -> Option<&str> {
@@ -1522,6 +1531,10 @@ fn release_reader_and_feed_switch_distribution() {
     while !reader.parser.screen().rows(0, COLS / 5).any(|row| {
         row.contains("bench.invalid")
             && row
+                .split(" / ")
+                .next()
+                .unwrap()
+                .replace(',', "")
                 .split_whitespace()
                 .last()
                 .and_then(|n| n.parse::<usize>().ok())
@@ -1990,7 +2003,9 @@ fn release_trace_ready_to_flush_by_input_class() {
 
         reader.resize(10, 40);
         reader.wait_screen("actual narrow frame", |s| {
-            s.trim_start().starts_with("▸ All Unread")
+            s.lines()
+                .next()
+                .is_some_and(|h| h.trim_start().starts_with('▸') && h.contains("All Unread"))
         });
         sequence.push(("resize", "resize", iteration));
         // Separate the two deliberate resize events with actual acknowledged
@@ -2002,7 +2017,7 @@ fn release_trace_ready_to_flush_by_input_class() {
         reader.expect_rank(1, unread);
         sequence.push(("key", "cursor-narrow", iteration));
         reader.resize(ROWS, COLS);
-        reader.expect("Preview");
+        reader.expect("Feeds");
         sequence.push(("resize", "resize", iteration));
 
         let selection = format!("{unread} selected");

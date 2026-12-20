@@ -27,7 +27,7 @@
 | ui.articles.auto_mark_read、auto_mark_read_delay | TUIの選択期限とWriterの設定世代。真偽値と期間文字列。既定・境界・無効時の検証は[設定仕様](../design/configuration.md) | 未指定の旧設定、継承、無効化・再有効化・時間変更、別設定の変更、不正候補の拒否を区別。TUIとIPCで有効値を照合する |
 | ui.sidebar.hide_empty | アダプタの未読集計と TUI のフィード表示 | ピン留めを含む。集計完了までの暫定表示は別 |
 | ui.datetime.timezone、article_list、article_detail | TUI 絶対日時、検索の日付境界、静音時間 | 有効なIANA名、日時フォーマット、日跨ぎのテスト。CLI JSONの機械表現と別 |
-| ui.mouse.enabled、scroll_lines、ui.status、ui.guide | マウス捕捉・スクロール量・各表示領域 | UI設定として接続。実端末のマウス／可変幅は別 |
+| ui.mouse.enabled、scroll_lines、list_scroll_lines、ui.status、ui.guide | マウス捕捉・スクロール量・各表示領域 | UI設定として接続。実端末のマウス／可変幅は別 |
 | reader.images.protocol、reader.code.highlight | 明示画像ビュー、コードの強調 | 対応するCargo featureが必要。Sixelの実機は別 |
 | refresh.startup、interval | 起動時の期限到来処理と次回取得予定。feed_schedule は最終取得の事実から間隔・サーバー制約を合成 | startup は起動時のみ。起動時や間隔変更では予定専用の投影、変更のない行は非書込。手動からの復帰でもHTTP freshness、RSS TTL/skip、Retry-After を無視しない。DBのある明示読取専用所有者は予定の新候補を適用しない |
 | refresh.concurrency、per_host、host_interval | Admission と取得処理の並列度・間隔 | 新世代でAdmissionを入替。開始時の世代の要求は公開前後の設定で再確認し、失効した取得や応答は適用しない |

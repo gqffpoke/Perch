@@ -157,6 +157,12 @@ fn unread_counts_deduplicate_nested_and_archived_deliveries() -> Result<()> {
     db.change(&[one], &Change::Read(true), 6)?;
     let result = db.unread_counts()?;
     assert_eq!((result.total, result.archived, result.hidden), (0, 1, 1));
+    let sidebar = db.sidebar_counts(Arc::default())?;
+    assert_eq!((sidebar.total, sidebar.visible), (0, 1));
+    assert_eq!(sidebar.visible_folders["Moved"], 1);
+    assert_eq!(sidebar.visible_feeds[&b], 1);
+    assert!(!sidebar.visible_feeds.contains_key(&c));
+    assert!(!sidebar.visible_feeds.contains_key(&d));
     db.change(&[one], &Change::Read(false), 7)?;
     assert_eq!(db.unread_counts()?.folders["Moved"], 1);
     let cancelled = Arc::new(AtomicBool::new(true));

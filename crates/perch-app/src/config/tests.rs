@@ -56,6 +56,18 @@ fn parse_units_exactly() {
 }
 
 #[test]
+fn list_scroll_is_independent_of_legacy_body_scroll() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("config.toml");
+    fs::write(&file, "[ui.mouse]\nscroll_lines=5").unwrap();
+    let ui = ConfigSet::load(dir.path()).unwrap().config.ui;
+    assert_eq!((ui.mouse.list_scroll_lines, ui.mouse.scroll_lines), (1, 5));
+    assert_eq!(ui.datetime.article_detail, "%Y-%m-%d %H:%M:%S");
+    fs::write(file, "[ui.mouse]\nlist_scroll_lines=0").unwrap();
+    assert!(ConfigSet::load(dir.path()).is_err());
+}
+
+#[test]
 fn auto_mark_read_defaults_match_legacy_profiles_schema_and_generated_toml() {
     let dir = tempdir().unwrap();
     let p = dir.path();

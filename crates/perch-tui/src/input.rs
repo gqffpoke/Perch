@@ -538,7 +538,6 @@ impl Ui {
     }
     fn apply_mouse(&mut self, e: MouseEvent) {
         if !self.view.mouse
-            || e.kind == MouseEventKind::Moved
             || self.confirm.is_some()
             || self.bulk_confirm.is_some()
             || self.prompt.is_some()
@@ -549,15 +548,29 @@ impl Ui {
         if self.image.is_some() {
             return;
         }
-        self.dirty = true;
         let geo = self.view.geo;
+        let hover = geo.divider(e.column, e.row);
+        if e.kind == MouseEventKind::Moved {
+            if self.panel.is_none() && self.hover != hover {
+                self.hover = hover;
+                self.dirty = true;
+            }
+            return;
+        }
+        self.hover = hover;
+        self.dirty = true;
         let pos = Position::new(e.column, e.row);
+        let list = geo.feeds.contains(pos) || geo.articles.contains(pos);
         let distance = self
             .options
             .config
-            .pointer("/ui/mouse/scroll_lines")
+            .pointer(if list {
+                "/ui/mouse/list_scroll_lines"
+            } else {
+                "/ui/mouse/scroll_lines"
+            })
             .and_then(|v| v.as_u64())
-            .unwrap_or(3)
+            .unwrap_or(if list { 1 } else { 3 })
             .min(1000) as isize;
         let wheel = match e.kind {
             MouseEventKind::ScrollDown => distance,
@@ -571,6 +584,8 @@ impl Ui {
             return;
         }
         if wheel != 0 {
+            self.last_click = None;
+            self.detail.pressed_url = false;
             if geo.feeds.contains(pos) {
                 self.move_nav(self.nav.saturating_add_signed(wheel));
             } else if geo.articles.contains(pos) {
@@ -583,23 +598,38 @@ impl Ui {
         let at = Instant::now();
         let x = e.column;
         let y = e.row;
-        let double = self.last_click.is_some_and(|(xx, yy, t)| {
-            xx == x && yy == y && at.duration_since(t) < Duration::from_millis(400)
-        });
+        let double = e.modifiers.is_empty()
+            && self.last_click.is_some_and(|(xx, yy, t)| {
+                xx == x && yy == y && at.duration_since(t) < Duration::from_millis(400)
+            });
         if e.kind == MouseEventKind::Down(MouseButton::Left) {
             self.detail.pressed_link = None;
-            self.last_click = if double { None } else { Some((x, y, at)) };
-            self.drag = "";
-            if geo.feeds.width > 0 && x == geo.feeds.right() && x < geo.content.right() {
-                self.drag = "side";
-            } else if geo.preview.width > 0
-                && geo.articles.width > 0
-                && geo.preview.x > geo.articles.x
-                && x == geo.articles.right()
+            self.detail.pressed_url = false;
+            self.last_click = if double || !e.modifiers.is_empty() {
+                None
+            } else {
+                Some((x, y, at))
+            };
+            self.drag = hover;
+            if geo.preview.contains(pos) && !self.detail.reader {
+                self.view.focus = Focus::Preview;
+            }
+            if geo.url.contains(pos) {
+                self.detail.pressed_url = true;
+                return;
+            }
+            if !geo.thumb.is_empty()
+                && x == geo.thumb.x
+                && (geo.body.y..geo.body.bottom()).contains(&y)
             {
-                self.drag = "right";
-            } else if geo.preview.y > geo.articles.y && y == geo.articles.bottom() {
-                self.drag = "bottom";
+                if geo.thumb.contains(pos) {
+                    self.drag = "thumb";
+                    self.thumb_offset = y - geo.thumb.y;
+                } else {
+                    let page = geo.body.height as isize;
+                    self.scroll(if y < geo.thumb.y { -page } else { page });
+                }
+                return;
             }
             if !self.drag.is_empty() {
                 if double {
@@ -610,9 +640,26 @@ impl Ui {
             }
         }
         if e.kind == MouseEventKind::Drag(MouseButton::Left) {
+            if self.drag == "articles" && !geo.articles.contains(pos) {
+                return;
+            }
+            self.last_click = None;
+            self.detail.pressed_url = false;
             let fraction =
                 |n: u16, d: u16| ((u32::from(n) * 100 / u32::from(d.max(1))) as u16).clamp(5, 90);
             match self.drag {
+                "thumb" => {
+                    let travel = geo.body.height.saturating_sub(geo.thumb.height).max(1);
+                    let pos = y.saturating_sub(geo.body.y + self.thumb_offset).min(travel);
+                    let max = self
+                        .detail
+                        .layout
+                        .estimate(&self.detail.doc)
+                        .saturating_sub(geo.body.height as usize);
+                    let to = max.saturating_mul(pos as usize) / travel as usize;
+                    self.scroll(to as isize - self.detail.top as isize);
+                    return;
+                }
                 "side" => {
                     self.view.fixed_side = None;
                     self.view.side = fraction(x, geo.content.width);
@@ -647,6 +694,12 @@ impl Ui {
             }
         } else if !matches!(e.kind, MouseEventKind::Down(_)) {
             if matches!(e.kind, MouseEventKind::Up(_)) {
+                if std::mem::take(&mut self.detail.pressed_url)
+                    && e.kind == MouseEventKind::Up(MouseButton::Left)
+                    && geo.url.contains(pos)
+                {
+                    self.invoke("open");
+                }
                 if let Some((_, id)) = self.detail.pressed_link.take()
                     && self.drag == "text"
                     && e.kind == MouseEventKind::Up(MouseButton::Left)
@@ -660,7 +713,6 @@ impl Ui {
                         self.detail.x,
                     ) == Some(id)
                     && let Some(link) = self.detail.doc.links.get(id - 1)
-                    && !link.image
                 {
                     let url = link.url.clone();
                     self.action_on("open_url", vec![], &url);
@@ -686,26 +738,91 @@ impl Ui {
             }
             if e.kind == MouseEventKind::Down(MouseButton::Left) {
                 self.drag = "articles";
-                self.anchor = e
-                    .modifiers
-                    .contains(KeyModifiers::SHIFT)
-                    .then_some(self.selection_start());
-                if !e
-                    .modifiers
-                    .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL)
-                {
+                let shift = e.modifiers.contains(KeyModifiers::SHIFT);
+                let ctrl = e.modifiers.contains(KeyModifiers::CONTROL);
+                let base = self
+                    .pointer_anchor
+                    .and_then(|(id, rank, snap)| {
+                        if snap.is_some() && snap == self.page.snapshot {
+                            if rank
+                                .checked_sub(self.offset)
+                                .and_then(|i| self.page.rows.get(i))
+                                .is_some_and(|r| r.removed || r.id != id)
+                            {
+                                None
+                            } else {
+                                Some(rank)
+                            }
+                        } else {
+                            self.page
+                                .rows
+                                .iter()
+                                .position(|r| r.id == id && !r.removed)
+                                .map(|i| {
+                                    if self.page.snapshot.is_some() {
+                                        self.offset + i
+                                    } else {
+                                        i
+                                    }
+                                })
+                        }
+                    })
+                    .unwrap_or_else(|| self.selection_start());
+                if !ctrl {
+                    let previous = self.pointer_anchor;
                     self.clear_selection();
+                    if shift {
+                        self.pointer_anchor = previous;
+                    }
+                }
+                if shift {
+                    self.dwell.cancel();
+                    self.anchor = Some(base);
+                } else {
+                    if ctrl
+                        && self.selected_count() == 0
+                        && let Some((id, _, _)) = self.pointer_anchor
+                    {
+                        if self.page.snapshot.is_some() {
+                            self.included.insert(base);
+                        } else if self.page.rows.get(base).is_some_and(|r| r.id == id) {
+                            self.picked.insert(id);
+                        }
+                    }
+                    let rank = if self.page.snapshot.is_some() {
+                        self.offset + idx
+                    } else {
+                        idx
+                    };
+                    self.pointer_anchor = Some((self.page.rows[idx].id, rank, self.page.snapshot));
                 }
             }
             if e.kind == MouseEventKind::Drag(MouseButton::Left) && self.anchor.is_none() {
                 self.anchor = Some(self.selection_start());
             }
-            self.select_index(idx);
+            if e.kind == MouseEventKind::Drag(MouseButton::Left) || !e.modifiers.is_empty() {
+                self.dwell.cancel();
+            }
+            let additive = e
+                .modifiers
+                .contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+            if additive && let Some(base) = self.anchor.take() {
+                self.select_index(idx);
+                self.add_pointer_range(base);
+            } else {
+                self.select_index(idx);
+            }
             if e.kind == MouseEventKind::Down(MouseButton::Left) && e.modifiers.is_empty() {
                 self.select_for_dwell(at);
             }
-            if e.modifiers.contains(KeyModifiers::CONTROL) {
-                self.invoke("select");
+            if e.kind == MouseEventKind::Down(MouseButton::Left)
+                && e.modifiers.contains(KeyModifiers::CONTROL)
+                && !additive
+            {
+                self.toggle_selected();
+                if self.selected_count() == 0 {
+                    self.clear_selection();
+                }
             }
             if e.kind == MouseEventKind::Down(MouseButton::Left) && double {
                 self.open_reader();

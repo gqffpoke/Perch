@@ -409,10 +409,10 @@ fn pointer_and_keyboard_moves_select_but_hover_and_implicit_selection_never_arm(
     assert_eq!(ui.current().unwrap().id, 2);
     assert!(ui.dwell_deadline().is_some());
     pointer(&mut ui, MouseEventKind::ScrollDown, 1);
-    assert_eq!(ui.current().unwrap().id, 5);
+    assert_eq!(ui.current().unwrap().id, 3);
     let due = ui.dwell_deadline().unwrap();
     let job = dispatch(&mut ui, due);
-    assert!(matches!(job.req, Request::AutoMarkRead { id: 5, .. }));
+    assert!(matches!(job.req, Request::AutoMarkRead { id: 3, .. }));
     ui.accept(work(job, Ok(Response::Idle)));
     for key in [
         KeyCode::Home,

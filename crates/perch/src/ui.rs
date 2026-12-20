@@ -67,15 +67,7 @@ fn ui_options(engine: &Engine) -> Options {
         .get(&active.config.ui.theme)
         .and_then(|theme| serde_json::to_value(theme).ok())
         .unwrap_or_default();
-    let mut config = serde_json::to_value(&active.config).unwrap_or_default();
-    // The reader uses compact date variants only when no format was specified.
-    if !active.sources().contains_key("ui.datetime.article_detail")
-        && let Some(dt) = config
-            .pointer_mut("/ui/datetime")
-            .and_then(Value::as_object_mut)
-    {
-        dt.remove("article_detail");
-    }
+    let config = serde_json::to_value(&active.config).unwrap_or_default();
     let keys = &active.config.ui.keybindings;
     let duration = |value: &str| {
         std::time::Duration::from_millis(
@@ -137,6 +129,7 @@ struct Sidebar {
     generation: u64,
     sources: Vec<Source>,
     titles: HashMap<i64, String>,
+    visible: Option<usize>,
     unread: usize,
     unread_counts_pending: bool,
     last: Option<i64>,
@@ -537,6 +530,9 @@ impl Backend {
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned)
                             .collect(),
+                        visible: measured.map(|c| {
+                            c.visible_feeds.get(&feed.id).copied().unwrap_or_default() as usize
+                        }),
                         unread: count,
                         pinned: feed.pinned,
                         paused: feed.paused,
@@ -554,6 +550,9 @@ impl Backend {
                     title,
                     path: pieces,
                     folder_counts: (subscriptions, children),
+                    visible: measured.map(|c| {
+                        c.visible_folders.get(&path).copied().unwrap_or_default() as usize
+                    }),
                     unread: count,
                     ..Source::default()
                 });
@@ -573,6 +572,7 @@ impl Backend {
                 generation,
                 sources,
                 titles: feed_titles,
+                visible: measured.map(|c| c.visible as usize),
                 unread: total.max(0) as usize,
                 unread_counts_pending: measured.is_none(),
                 last: last_refresh,
@@ -643,6 +643,7 @@ impl Backend {
         Ok(Page {
             rows,
             sources: sidebar.sources,
+            visible: sidebar.visible,
             unread: sidebar.unread,
             unread_counts_pending: sidebar.unread_counts_pending,
             last_refresh: sidebar.last,

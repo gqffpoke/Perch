@@ -322,7 +322,7 @@ fn responsive_mixed_script_snapshots() {
         for line in capture.lines() {
             assert!(line.width() <= usize::from(w), "{line:?}");
         }
-        assert_eq!(capture.contains("Preview"), w >= 100);
+        assert!(!capture.contains("Preview"));
         assert_eq!(capture.contains("Feeds"), w >= 80);
         for mode in [Mode::Horizontal, Mode::Stacked, Mode::Two, Mode::Single] {
             ui.view.mode = mode;
@@ -2361,9 +2361,8 @@ fn removal_returns_to_surviving_parent_without_opening_it() {
 }
 
 #[test]
-fn committed_placement_reveals_empty_feed_without_switching_articles() {
+fn committed_placement_reveals_empty_feed_and_switches_articles() {
     let mut ui = fixture();
-    let original = ui.current().unwrap().id;
     ui.action("feed_add", "{}");
     finish(&mut ui, Response::FeedPlaced(42));
     ui.view.show_empty = false;
@@ -2377,7 +2376,8 @@ fn committed_placement_reveals_empty_feed_without_switching_articles() {
     });
     ui.rebuild_tree();
     assert_eq!(ui.source_feed(), Some(42));
-    assert_eq!(ui.current().unwrap().id, original);
+    assert_eq!(ui.source.feed, Some(42));
+    assert!(ui.current().is_none());
     assert!(ui.scope_at.is_none());
 }
 
@@ -2847,11 +2847,11 @@ fn reader_date_fallbacks_theme_inheritance_and_horizontal_scroll_link_reset() {
         let mut term = Terminal::new(TestBackend::new(w, 12)).unwrap();
         term.draw(|f| render::render(ui, f)).unwrap();
         (0..w)
-            .map(|x| term.backend().buffer()[(x, 3)].symbol())
+            .map(|x| term.backend().buffer()[(x, 2)].symbol())
             .collect()
     };
     assert!(line_at(&mut ui, 90).contains("Published "));
-    assert!(line_at(&mut ui, 68).contains("Pub "));
+    assert!(line_at(&mut ui, 59).contains("Pub "));
     assert!(line_at(&mut ui, 34).contains("12/18 10:00 · 12/18 10:30"));
     assert!(line_at(&mut ui, 18).contains("12/18 · 12/18"));
     assert!(line_at(&mut ui, 10).contains("12/18"));
@@ -2863,15 +2863,15 @@ fn reader_date_fallbacks_theme_inheritance_and_horizontal_scroll_link_reset() {
     assert!(line_at(&mut ui, 22).contains("Fetch 12/18 10:30"));
     assert!(line_at(&mut ui, 15).contains("Fetch 12/18"));
 
-    // Explicit article_detail omits labels.
+    // Explicit article_detail keeps labels.
     ui.options.config =
         serde_json::json!({"ui":{"datetime":{"timezone":"UTC","article_detail":"%Y/%m/%d %H:%M"}}});
     ui.view.look = render::Look::new(&ui.options);
     a.row.published = Some(1_766_052_000_000);
     ui.detail.value = Some(a);
     let custom_line = line_at(&mut ui, 60);
-    assert!(custom_line.contains("2025/12/18 10:00 · 2025/12/18 10:30"));
-    assert!(!custom_line.contains("Published") && !custom_line.contains("Pub"));
+    assert!(custom_line.contains("2025/12/18 10:00 · Fetched 2025/12/18 10:30"));
+    assert!(custom_line.contains("Published"));
 
     // Theme: monochrome dims metadata; custom theme without accent keeps inherited table_header.
     let mono = render::Look::new(&Options {
@@ -2933,4 +2933,180 @@ fn multiple_candidates_restore_only_the_selected_folder() {
         ui.prompt.as_ref().unwrap().editor.value,
         "https://site.test/"
     );
+}
+
+#[test]
+fn pointer_list_steps_and_selection_anchor() {
+    let mut ui = fixture();
+    paint(&mut ui, 140, 30);
+    let a = ui.view.geo.articles;
+    let event = |kind, row, modifiers| MouseEvent {
+        kind,
+        column: a.x + 2,
+        row: a.y + 1 + row,
+        modifiers,
+    };
+    ui.mouse(event(MouseEventKind::ScrollDown, 0, KeyModifiers::NONE));
+    assert_eq!(ui.index, 1);
+    for (row, m) in [
+        (1, KeyModifiers::NONE),
+        (3, KeyModifiers::CONTROL),
+        (5, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+    ] {
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            ui.mouse(event(kind, row, m));
+        }
+    }
+    assert_eq!(ui.selected_count(), 4);
+}
+
+#[test]
+fn reader_links_heading_and_scroll_track_follow_rendered_cells() {
+    let mut ui = fixture();
+    let a = Article {
+        url: "https://example.org/articles/a-long-slug-more-than-one-line".into(),
+        body: format!("<h2>Heading</h2><p>{}</p>", "line<br>".repeat(90)),
+        ..article(1)
+    };
+    ui.detail.doc = document::Document::parse(&a, false);
+    ui.detail.value = Some(a);
+    ui.detail.reader = true;
+    let mut term = Terminal::new(TestBackend::new(40, 20)).unwrap();
+    term.draw(|f| render::render(&mut ui, f)).unwrap();
+    let g = ui.view.geo;
+    let buf = term.backend().buffer();
+    assert_eq!(buf[(g.body.x, g.body.y)].symbol(), "#");
+    assert_eq!(buf[(g.body.x + 1, g.body.y)].symbol(), "#");
+    assert_eq!(buf[(g.body.right() - 1, g.body.y + 1)].symbol(), " ");
+    assert_eq!(buf[(g.body.right() - 2, g.body.y + 1)].symbol(), "─");
+    assert_eq!(ui.detail.layout.copy(&ui.detail.doc, 0, 0), "Heading");
+    assert_eq!(buf[(g.url.right() - 1, g.url.y)].symbol(), "…");
+    let event = |kind, column, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let up = MouseEventKind::Up(MouseButton::Left);
+    assert!(!g.thumb.is_empty());
+    ui.mouse(event(down, g.thumb.x, g.thumb.y));
+    ui.mouse(event(
+        MouseEventKind::Drag(MouseButton::Left),
+        0,
+        g.body.bottom(),
+    ));
+    ui.mouse(event(up, 0, g.body.bottom()));
+    assert_eq!(
+        ui.detail.top,
+        ui.detail.layout.len() - g.body.height as usize
+    );
+    for kind in [down, up] {
+        ui.mouse(event(kind, g.url.right() - 1, g.url.y));
+    }
+    assert!(
+        matches!(&ui.pending.front().unwrap().req,Request::Action{name,ids,..} if name=="open" && ids==&[1])
+    );
+}
+
+#[test]
+fn image_click_prioritizes_enclosing_link() {
+    for (html, expected) in [
+        ("<img src='/photo'>", "photo"),
+        ("<a href='/page'><img src='/photo'></a>", "page"),
+        (
+            "<a href='javascript:void(0)'><img src='/photo'></a>",
+            "photo",
+        ),
+    ] {
+        let mut ui = fixture();
+        let a = Article {
+            url: "https://example.org/".into(),
+            body: html.into(),
+            ..article(1)
+        };
+        ui.detail.doc = document::Document::parse(&a, false);
+        ui.detail.value = Some(a);
+        ui.detail.reader = true;
+        paint(&mut ui, 80, 24);
+        let r = ui.view.geo.body;
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            ui.mouse(MouseEvent {
+                kind,
+                column: r.x + 3,
+                row: r.y,
+                modifiers: KeyModifiers::NONE,
+            });
+        }
+        assert!(
+            matches!(&ui.pending.front().unwrap().req,Request::Action{name,value,..} if name=="open_url" && value==&format!("https://example.org/{expected}"))
+        );
+    }
+}
+
+#[test]
+fn sidebar_aligns_grouped_totals_and_divider_hover_only_invalidates_on_change() {
+    let mut ui = fixture();
+    ui.page.visible = Some(1234);
+    ui.page.sources[0].visible = Some(120);
+    ui.rebuild_tree();
+    let screen = snapshot(ui.page.clone(), None, ui.options.clone(), 200, 30).unwrap();
+    assert!(
+        screen.contains("12 / 1,234") && screen.contains("12 /   120"),
+        "{screen}"
+    );
+    paint(&mut ui, 200, 30);
+    let hover = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column: ui.view.geo.feeds.right(),
+        row: 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    ui.mouse(hover);
+    assert_eq!(ui.hover, "side");
+    ui.dirty = false;
+    ui.mouse(hover);
+    assert!(!ui.dirty);
+    ui.mouse(MouseEvent { column: 0, ..hover });
+    assert!(ui.dirty && ui.hover.is_empty());
+}
+
+#[test]
+fn snapshot_shift_extends_from_last_click_and_ctrl_keeps_explicit_singleton() {
+    let mut ui = fixture();
+    ui.page.snapshot = Some(81);
+    paint(&mut ui, 140, 30);
+    let a = ui.view.geo.articles;
+    let click = |ui: &mut Ui, row: u16, modifiers| {
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            ui.mouse(MouseEvent {
+                kind,
+                column: a.x + 1,
+                row: a.y + 1 + row,
+                modifiers,
+            });
+        }
+    };
+    click(&mut ui, 1, KeyModifiers::NONE);
+    click(&mut ui, 3, KeyModifiers::CONTROL);
+    click(&mut ui, 3, KeyModifiers::CONTROL);
+    assert!(ui.is_selected(1) && !ui.is_selected(3) && !ui.detail.reader);
+    assert_eq!(ui.index, 3);
+    click(&mut ui, 5, KeyModifiers::SHIFT);
+    click(&mut ui, 4, KeyModifiers::SHIFT);
+    assert_eq!(ui.range, Some((3, 4)));
+    click(&mut ui, 7, KeyModifiers::CONTROL);
+    click(&mut ui, 9, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(ui.selected_count(), 5);
+    assert!(ui.is_selected(3) && ui.is_selected(9) && !ui.is_selected(6));
+    assert!(ui.dwell_deadline().is_none());
 }

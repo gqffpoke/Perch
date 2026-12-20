@@ -10,6 +10,7 @@
 | 記事・状態・保持・復元 | [永続化](design/storage.md) |
 | 検索と自動化 | [検索・ルール](design/search.md) |
 | ファイル構成とCLI | [設定](design/configuration.md)・[CLIとIPC](design/cli.md) |
+| 第2回使用後レビュー | [一覧と本文の操作](ui/reader-workflow.md)・[ADR 008](adr/008-reader-interaction.md) |
 | 使用後レビューの確定仕様 | [操作・閲覧の受け入れ仕様](ui/reader-workflow.md)・[ADR 006](adr/006-reader-workflow.md) |
 | 使用後レビューの残りを実装する | [実装引き継ぎ](planning/reader-workflow-handoff.md)・[ADR 007（プレビューの更新）](adr/007-reader-widgets.md) |
 | 画面設計・操作 | [画面](ui/screens.md)・[キーとマウス](ui/keybindings.md)・[滞在による自動既読](adr/005-cursor-dwell.md) |
